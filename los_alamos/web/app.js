@@ -344,6 +344,9 @@ function renderBoard() {
   arrowMarker.appendChild(svgEl("path", { d: "M0,0 L0,6 L6,3 z", fill: "#58a6ff" }));
   defs.appendChild(arrowMarker);
 
+  if (selectedSq !== null && (appState.termination || !pieceBelongsToSideToMove(appState.squares[selectedSq]))) {
+    selectedSq = null;
+  }
   const targets = selectedSq !== null ? legalTargetsFrom(selectedSq) : new Set();
   const last = appState.last_move;
   const dangerWhite = appState.king_in_danger?.white ? appState.king_sq?.white : null;
@@ -504,6 +507,15 @@ function removeDragGhost() {
   }
 }
 
+function clearBoardInteractionState() {
+  selectedSq = null;
+  hoveredMove = null;
+  dragFromSq = null;
+  removeDragGhost();
+  const tip = el("debug-tooltip");
+  if (tip) tip.classList.add("hidden");
+}
+
 function onBoardPointerDown(evt) {
   if (!canHumanMoveNow()) return;
   evt.preventDefault();
@@ -571,6 +583,7 @@ function onBoardPointerDown(evt) {
 }
 
 async function commitHumanMove(fromSq, toSq) {
+  clearBoardInteractionState();
   try {
     appState = await api("/api/move", "POST", {
       node_id: appState.current_node_id,
@@ -589,6 +602,8 @@ async function commitHumanMove(fromSq, toSq) {
 
 async function triggerAiMove() {
   if (!appState || appState.termination || aiBusy) return;
+  clearBoardInteractionState();
+  renderBoard();
   aiBusy = true;
   renderStatus();
   try {
@@ -599,6 +614,7 @@ async function triggerAiMove() {
       c_puct: Number(el("rng-cpuct").value),
       temperature: Number(el("rng-temp").value),
     });
+    clearBoardInteractionState();
     renderAll();
   } catch (err) {
     console.error(err);
@@ -613,6 +629,8 @@ async function triggerAiMove() {
 
 async function triggerAnalyze() {
   if (!appState || aiBusy) return;
+  clearBoardInteractionState();
+  renderBoard();
   aiBusy = true;
   renderStatus();
   el("mcts-meta").textContent = "Searching MCTS branches...";
@@ -623,6 +641,7 @@ async function triggerAnalyze() {
       simulations: Number(el("rng-sims").value),
       c_puct: Number(el("rng-cpuct").value),
     });
+    clearBoardInteractionState();
     renderAll();
   } catch (err) {
     el("mcts-meta").textContent = `Error: ${err.message}`;
@@ -796,7 +815,7 @@ function renderVariationBranch(nodeId, nodes, activeSet, currentId) {
     chip.title = n.fen6;
     chip.addEventListener("click", async () => {
       appState = await api("/api/select-node", "POST", { node_id: n.id });
-      selectedSq = null;
+      clearBoardInteractionState();
       expandedMctsPaths.clear();
       renderAll();
     });
@@ -1698,8 +1717,7 @@ function renderEvalTimeline() {
     });
     dot.addEventListener("click", async () => {
       appState = await api("/api/select-node", "POST", { node_id: p.node_id });
-      selectedSq = null;
-      hoveredMove = null;
+      clearBoardInteractionState();
       expandedMctsPaths.clear();
       renderAll();
     });
@@ -1771,7 +1789,7 @@ function bindControls() {
 
   el("sel-side").addEventListener("change", async () => {
     const side = el("sel-side").value;
-    selectedSq = null;
+    clearBoardInteractionState();
     appState = await api("/api/settings", "POST", { human_side: side });
     renderAll();
     if (side === "none" && shouldAiMoveNow()) {
@@ -1792,7 +1810,7 @@ function bindControls() {
   el("btn-new-game").addEventListener("click", async () => {
     const side = el("sel-side").value;
     flipped = side === "black";
-    selectedSq = null;
+    clearBoardInteractionState();
     expandedMctsPaths.clear();
     appState = await api("/api/new-game", "POST", {
       human_side: side,

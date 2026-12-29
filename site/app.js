@@ -406,6 +406,9 @@ function renderBoard() {
   defs.appendChild(arrowMarker);
   svg.appendChild(defs);
 
+  if (selectedSq !== null && (appState.termination || !pieceBelongsToSideToMove(appState.squares[selectedSq]))) {
+    selectedSq = null;
+  }
   const targets = selectedSq !== null ? legalTargetsFrom(selectedSq) : new Set();
   const last = appState.last_move;
   const dangerWhite = appState.king_in_danger?.white ? appState.king_sq?.white : null;
@@ -495,6 +498,15 @@ function removeDragGhost() {
   }
 }
 
+function clearBoardInteractionState() {
+  selectedSq = null;
+  hoveredMove = null;
+  dragFromSq = null;
+  removeDragGhost();
+  const tip = el("debug-tooltip");
+  if (tip) tip.classList.add("hidden");
+}
+
 function onBoardPointerDown(evt) {
   if (!canHumanMoveNow()) return;
   evt.preventDefault();
@@ -561,6 +573,7 @@ function onBoardPointerDown(evt) {
 }
 
 async function commitHumanMove(fromSq, toSq) {
+  clearBoardInteractionState();
   try {
     appState = await workerCall("move", { node_id: appState.current_node_id, from_sq: fromSq, to_sq: toSq });
     renderAll();
@@ -575,6 +588,8 @@ async function commitHumanMove(fromSq, toSq) {
 
 async function triggerAiMove() {
   if (!appState || appState.termination || aiBusy) return;
+  clearBoardInteractionState();
+  renderBoard();
   const selCkpt = el("sel-checkpoint").value || appState.settings.checkpoint;
   if (selCkpt !== "uniform-mcts" && !isModelLoaded(selCkpt)) {
     const ok = await ensureModelLoaded(selCkpt);
@@ -590,6 +605,7 @@ async function triggerAiMove() {
       c_puct: Number(el("rng-cpuct").value),
       temperature: Number(el("rng-temp").value),
     });
+    clearBoardInteractionState();
     renderAll();
   } catch (err) {
     console.error(err);
@@ -604,6 +620,8 @@ async function triggerAiMove() {
 
 async function triggerAnalyze() {
   if (!appState || aiBusy) return;
+  clearBoardInteractionState();
+  renderBoard();
   const selCkpt = el("sel-checkpoint").value || appState.settings.checkpoint;
   if (selCkpt !== "uniform-mcts" && !isModelLoaded(selCkpt)) {
     const ok = await ensureModelLoaded(selCkpt);
@@ -619,6 +637,7 @@ async function triggerAnalyze() {
       simulations: Number(el("rng-sims").value),
       c_puct: Number(el("rng-cpuct").value),
     });
+    clearBoardInteractionState();
     renderAll();
   } catch (err) {
     el("mcts-meta").textContent = `Error: ${err.message}`;
@@ -783,7 +802,7 @@ function renderVariationBranch(nodeId, nodes, activeSet, currentId) {
     chip.title = n.fen6;
     chip.addEventListener("click", async () => {
       appState = await workerCall("select_node", { node_id: n.id });
-      selectedSq = null;
+      clearBoardInteractionState();
       expandedMctsPaths.clear();
       renderAll();
     });
@@ -1056,8 +1075,7 @@ function renderEvalTimeline() {
     dot.addEventListener("mouseleave", () => { if (statsEl) statsEl.textContent = defaultStats; });
     dot.addEventListener("click", async () => {
       appState = await workerCall("select_node", { node_id: p.node_id });
-      selectedSq = null;
-      hoveredMove = null;
+      clearBoardInteractionState();
       expandedMctsPaths.clear();
       renderAll();
     });
@@ -1398,7 +1416,7 @@ function bindControls() {
 
   el("sel-side").addEventListener("change", async () => {
     const side = el("sel-side").value;
-    selectedSq = null;
+    clearBoardInteractionState();
     appState = await workerCall("settings", { human_side: side });
     renderAll();
     if (side === "none" && shouldAiMoveNow()) await triggerAiMove();
@@ -1413,7 +1431,7 @@ function bindControls() {
   el("btn-new-game").addEventListener("click", async () => {
     const side = el("sel-side").value;
     flipped = side === "black";
-    selectedSq = null;
+    clearBoardInteractionState();
     expandedMctsPaths.clear();
     appState = await workerCall("new_game", {
       human_side: side,
