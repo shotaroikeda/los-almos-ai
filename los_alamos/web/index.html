@@ -1,0 +1,258 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Los Alamos AlphaZero</title>
+  <link rel="stylesheet" href="/static/styles.css?v=8" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">6×6</div>
+      <div>
+        <h1>Los Alamos AlphaZero</h1>
+        <p class="subtitle">King-Capture Rules · Auto-Queen · K vs K Draw · Bidirectional Transformer + MCTS</p>
+      </div>
+    </div>
+    <nav class="tabs">
+      <button class="tab-btn active" data-tab="play">Play &amp; MCTS Explorer</button>
+      <button class="tab-btn" data-tab="train">Training Studio</button>
+      <button class="tab-btn" data-tab="flagged">
+        Flagged States <span id="flagged-badge" class="badge hidden">0</span>
+      </button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- PLAY TAB -->
+    <section id="tab-play" class="tab-panel active">
+      <div class="workspace">
+        <!-- Left column: Board + Eval bar + Status -->
+        <div class="board-column">
+          <div id="status-banner" class="status-banner">
+            <span id="turn-indicator" class="turn-dot white"></span>
+            <span id="status-text">White to move</span>
+            <span id="danger-pill" class="danger-pill hidden">King in danger!</span>
+          </div>
+
+          <div class="board-stage">
+            <div class="eval-bar-wrap" title="White win probability from MCTS root evaluation">
+              <div class="eval-bar">
+                <div id="eval-bar-white" class="eval-bar-fill" style="height: 50%"></div>
+              </div>
+              <div id="eval-label" class="eval-label">50%</div>
+            </div>
+            <div id="board-container" class="board-container"></div>
+          </div>
+
+          <div class="board-footer">
+            <div class="material-strip">
+              <span class="mat-label">FEN-6:</span>
+              <code id="fen-readout">rnqknr/pppppp/6/6/PPPPPP/RNQKNR w</code>
+            </div>
+            <div class="board-quick-actions">
+              <button id="btn-flip" class="btn secondary small">Flip Board</button>
+              <button id="btn-analyze" class="btn secondary small">Analyze Position</button>
+              <button id="btn-ai-move" class="btn primary small">Force AI Move</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right column: Controls + MCTS Branch Explorer + Game Variation Tree -->
+        <div class="side-column">
+          <div class="card controls-card">
+            <div class="card-header">
+              <h2>Match &amp; AI Settings</h2>
+              <button id="btn-new-game" class="btn primary small">New Game</button>
+            </div>
+            <div class="controls-grid">
+              <label>
+                <span>Side</span>
+                <select id="sel-side">
+                  <option value="white">Play as White</option>
+                  <option value="black">Play as Black</option>
+                  <option value="both">Human vs Human</option>
+                  <option value="none">AI vs AI</option>
+                </select>
+              </label>
+              <label>
+                <span>Checkpoint <small id="ckpt-published" class="ckpt-ts"></small></span>
+                <select id="sel-checkpoint"></select>
+              </label>
+              <label class="span-2">
+                <span>MCTS Simulations: <strong id="val-sims">100</strong></span>
+                <input id="rng-sims" type="range" min="25" max="1600" step="25" value="100" />
+              </label>
+              <label>
+                <span>c_puct: <strong id="val-cpuct">1.50</strong></span>
+                <input id="rng-cpuct" type="range" min="0.5" max="4.0" step="0.1" value="1.5" />
+              </label>
+              <label>
+                <span>Temperature: <strong id="val-temp">0.00</strong></span>
+                <input id="rng-temp" type="range" min="0.0" max="1.5" step="0.05" value="0.0" />
+              </label>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>MCTS Branch Explorer</h2>
+              <span id="mcts-meta" class="meta-text">Click Analyze or let AI move</span>
+            </div>
+            <div id="mcts-tree-view" class="mcts-tree-view">
+              <p class="empty-hint">No MCTS search data for this node yet. Click <strong>Analyze Position</strong> to inspect candidate branches.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Game Variation Tree</h2>
+              <span class="meta-text">Click any move to jump &amp; fork a branch</span>
+            </div>
+            <div id="variation-tree-view" class="variation-tree-view"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom full-width Policy Prediction & Q-Value Debug Graph -->
+      <div class="card debug-eval-card">
+        <div class="card-header debug-header">
+          <div>
+            <h2>Policy Prediction &amp; Q-Value Debugger</h2>
+            <p class="meta-text" id="debug-eval-summary">Model's instant move probabilities vs. lookahead win/loss score (-1 to +1) for every legal move</p>
+          </div>
+          <div class="debug-legend">
+            <span class="legend-item"><i class="swatch policy"></i> Model Pick %</span>
+            <span class="legend-item"><i class="swatch mcts"></i> MCTS Search %</span>
+            <span class="legend-item"><i class="swatch qpos"></i> Good Move (&gt; 0)</span>
+            <span class="legend-item"><i class="swatch qneg"></i> Bad Move (&lt; 0)</span>
+            <span id="debug-q-source" class="pill">1-Turn Lookahead</span>
+          </div>
+        </div>
+        <div id="debug-policy-q-chart" class="debug-chart-wrap"></div>
+        <div id="debug-tooltip" class="debug-tooltip hidden"></div>
+
+        <div class="eval-timeline-section">
+          <div class="eval-timeline-header">
+            <span>Game Evaluation Timeline (White) — <strong style="color:#4c9aff">Solid: Lookahead Eval</strong> · <strong style="color:#3fb950">Dashed: Instant Board Guess</strong> (tap move to jump)</span>
+            <span id="debug-eval-stats" class="meta-text"></span>
+          </div>
+          <div id="eval-timeline-chart" class="eval-timeline-chart"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TRAIN TAB -->
+    <section id="tab-train" class="tab-panel">
+      <div class="train-grid">
+        <div class="card">
+          <div class="card-header">
+            <h2>AlphaZero Self-Play Trainer</h2>
+            <span id="train-state-pill" class="pill">Idle</span>
+          </div>
+          <div class="controls-grid">
+            <label>
+              <span>Iterations</span>
+              <input id="trn-iterations" type="number" min="1" max="1000" value="10" />
+            </label>
+            <label>
+              <span>Games / Iter</span>
+              <input id="trn-games" type="number" min="1" max="200" value="10" />
+            </label>
+            <label>
+              <span>MCTS Sims</span>
+              <input id="trn-sims" type="number" min="8" max="1600" value="56" />
+            </label>
+            <label>
+              <span>Train Steps</span>
+              <input id="trn-steps" type="number" min="1" max="500" value="32" />
+            </label>
+            <label>
+              <span>Batch Size</span>
+              <input id="trn-batch" type="number" min="8" max="1024" value="128" />
+            </label>
+            <label>
+              <span>Transformer Preset</span>
+              <select id="trn-preset">
+                <option value="tiny">tiny (4L · d64 · 0.24M)</option>
+                <option value="fast">fast (4L · d128 · 0.9M)</option>
+                <option value="standard">standard (6L · d192 · 2.8M)</option>
+                <option value="medium" selected>medium (8L · d256 · 7.0M)</option>
+                <option value="large">large (8L · d384 · 15.6M)</option>
+              </select>
+            </label>
+            <label>
+              <span>Activation</span>
+              <select id="trn-activation">
+                <option value="swiglu">swiglu (3-matrix gated)</option>
+                <option value="silu" selected>silu / swish (2-matrix)</option>
+                <option value="gelu">gelu (2-matrix)</option>
+                <option value="relu2">relu2 (2-matrix squared ReLU)</option>
+                <option value="relu">relu (2-matrix)</option>
+              </select>
+            </label>
+          </div>
+          <div class="train-actions">
+            <button id="btn-train-start" class="btn primary">Start Training</button>
+            <button id="btn-train-stop" class="btn secondary" disabled>Stop</button>
+          </div>
+          <div id="train-live-status" class="train-live-status">
+            Ready. Use the UI or run <code>uv run python -m los_alamos train</code> for headless runs.
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Policy Convergence &amp; Epoch Telemetry</h2>
+            <div style="display:flex;align-items:center;gap:10px;">
+              <span class="meta-text" id="train-device-label">device: auto</span>
+              <button id="btn-train-refresh" class="btn secondary small">Refresh</button>
+            </div>
+          </div>
+          <div id="epoch-telemetry-cards" class="telemetry-grid"></div>
+          <div id="metrics-chart" class="metrics-chart"></div>
+          <div class="table-wrap">
+            <table class="metrics-table">
+              <thead>
+                <tr>
+                  <th>Iter</th>
+                  <th>Elapsed</th>
+                  <th>W / B / S (KvK·Rep)</th>
+                  <th>Model% / RandDev</th>
+                  <th>Depth / Term% / Cache%</th>
+                  <th>Policy L</th>
+                  <th>Fresh P-L</th>
+                  <th>KL Err</th>
+                  <th>Top-1</th>
+                  <th>Fresh Top-1</th>
+                  <th>Value L</th>
+                  <th>Fresh V-L / Acc</th>
+                </tr>
+              </thead>
+              <tbody id="metrics-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- FLAGGED STATES TAB -->
+    <section id="tab-flagged" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>Flagged Zero-Move States (Manual Review)</h2>
+          <button id="btn-refresh-flagged" class="btn secondary small">Refresh</button>
+        </div>
+        <p class="empty-hint" style="margin-bottom: 12px">
+          Under King-capture rules, classic stalemates are forced moves that lead to King capture.
+          Any rare position with <strong>0 pseudo-legal moves</strong> is logged to <code>data/flagged_states.jsonl</code> and shown here.
+        </p>
+        <div id="flagged-list" class="flagged-list"></div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js?v=12"></script>
+</body>
+</html>

@@ -1,0 +1,274 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Los Alamos AlphaZero — Play in Browser</title>
+  <link rel="stylesheet" href="./styles.css?v=1" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-mark">6×6</div>
+      <div>
+        <h1>Los Alamos AlphaZero</h1>
+        <p class="subtitle">Static Browser Edition · King-Capture Rules · Auto-Queen · K vs K Draw · Transformer + MCTS</p>
+      </div>
+    </div>
+    <div class="topbar-right">
+      <span id="topbar-model-pill" class="pill">v4 Not Loaded · 0 MB</span>
+      <nav class="tabs">
+        <button class="tab-btn active" data-tab="play">Play &amp; MCTS Explorer</button>
+        <button class="tab-btn" data-tab="train">Training Studio</button>
+        <button class="tab-btn" data-tab="flagged">
+          About &amp; Rules
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div id="file-proto-banner" class="notice-banner hidden">
+      You opened this file directly via <code>file://</code>. Browsers restrict Web Workers and <code>fetch()</code> on <code>file://</code> URLs — serve this folder locally with <code>python3 -m http.server 8090 --directory site</code> or deploy <code>site/</code> to GitHub Pages.
+    </div>
+
+    <!-- PLAY TAB -->
+    <section id="tab-play" class="tab-panel active">
+      <div class="workspace">
+        <!-- Left column: Board + Eval bar + Status -->
+        <div class="board-column">
+          <div id="status-banner" class="status-banner">
+            <span id="turn-indicator" class="turn-dot white"></span>
+            <span id="status-text">White to move</span>
+            <span id="danger-pill" class="danger-pill hidden">King in danger!</span>
+          </div>
+
+          <div class="board-stage">
+            <div class="eval-bar-wrap" title="White win probability from MCTS root evaluation">
+              <div class="eval-bar">
+                <div id="eval-bar-white" class="eval-bar-fill" style="height: 50%"></div>
+              </div>
+              <div id="eval-label" class="eval-label">50%</div>
+            </div>
+            <div id="board-container" class="board-container"></div>
+          </div>
+
+          <div class="board-footer">
+            <div class="material-strip">
+              <span class="mat-label">FEN-6:</span>
+              <code id="fen-readout">rnqknr/pppppp/6/6/PPPPPP/RNQKNR w</code>
+            </div>
+            <div class="board-quick-actions">
+              <button id="btn-flip" class="btn secondary small">Flip Board</button>
+              <button id="btn-analyze" class="btn secondary small">Analyze Position</button>
+              <button id="btn-ai-move" class="btn primary small">Force AI Move</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right column: Controls + Model Load/Download + MCTS Branch Explorer + Variation Tree -->
+        <div class="side-column">
+          <div class="card controls-card">
+            <div class="card-header">
+              <h2>Match &amp; AI Settings</h2>
+              <button id="btn-new-game" class="btn primary small">New Game</button>
+            </div>
+            <div class="controls-grid">
+              <label>
+                <span>Side</span>
+                <select id="sel-side">
+                  <option value="white">Play as White</option>
+                  <option value="black">Play as Black</option>
+                  <option value="both">Human vs Human</option>
+                  <option value="none">AI vs AI</option>
+                </select>
+              </label>
+              <label>
+                <span>Checkpoint <small id="ckpt-published" class="ckpt-ts"></small></span>
+                <select id="sel-checkpoint"></select>
+              </label>
+              <label class="span-2">
+                <span>MCTS Simulations: <strong id="val-sims">100</strong></span>
+                <input id="rng-sims" type="range" min="25" max="800" step="25" value="100" />
+              </label>
+              <label>
+                <span>c_puct: <strong id="val-cpuct">1.50</strong></span>
+                <input id="rng-cpuct" type="range" min="0.5" max="4.0" step="0.1" value="1.5" />
+              </label>
+              <label>
+                <span>Temperature: <strong id="val-temp">0.00</strong></span>
+                <input id="rng-temp" type="range" min="0.0" max="1.5" step="0.05" value="0.0" />
+              </label>
+            </div>
+
+            <!-- Model Loader & Checkpoint Downloads -->
+            <div class="model-panel">
+              <div class="model-panel-head">
+                <div>
+                  <strong id="model-title">v4 Best · Epoch 1143</strong>
+                  <div id="model-subtitle" class="meta-text">24.33h · 73,152 games · 5.54M params · 392.8 MFLOPs/pos</div>
+                </div>
+                <span id="model-status-badge" class="pill">Not Loaded · 0 MB</span>
+              </div>
+
+              <div class="model-load-row">
+                <button id="btn-load-model" class="btn primary small">Load v4 AI in Browser (10.6 MB)</button>
+                <span id="model-cache-hint" class="meta-text">Runs locally via WASM SIMD — cached after first load</span>
+              </div>
+
+              <div id="model-progress-wrap" class="model-progress-wrap hidden">
+                <div class="model-progress-bar">
+                  <div id="model-progress-fill" class="model-progress-fill" style="width: 0%"></div>
+                </div>
+                <span id="model-progress-text" class="meta-text">0.0 / 10.6 MB (0%)</span>
+              </div>
+
+              <div class="download-row">
+                <a id="btn-dl-pt" class="btn secondary small dl-btn" href="./models/los_alamos_v4_ep1143.pt" download="los_alamos_v4_ep1143.pt">
+                  Download v4 Checkpoint (.pt · 21.2 MB)
+                </a>
+                <a id="btn-dl-bin" class="btn secondary small dl-btn" href="./models/los_alamos_v4_ep1143_fp16.bin" download="los_alamos_v4_ep1143_fp16.bin">
+                  Download Browser Weights (.bin fp16 · 10.6 MB)
+                </a>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>MCTS Branch Explorer</h2>
+              <span id="mcts-meta" class="meta-text">Click Analyze or let AI move</span>
+            </div>
+            <div id="mcts-tree-view" class="mcts-tree-view">
+              <p class="empty-hint">No MCTS search data for this node yet. Click <strong>Analyze Position</strong> to inspect candidate branches.</p>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-header">
+              <h2>Game Variation Tree</h2>
+              <span class="meta-text">Click any move to jump &amp; fork a branch</span>
+            </div>
+            <div id="variation-tree-view" class="variation-tree-view"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom full-width Policy Prediction & Q-Value Debug Graph -->
+      <div class="card debug-eval-card">
+        <div class="card-header debug-header">
+          <div>
+            <h2>Policy Prediction &amp; Q-Value Debugger</h2>
+            <p class="meta-text" id="debug-eval-summary">Model's instant move probabilities vs. lookahead win/loss score (-1 to +1) for every legal move</p>
+          </div>
+          <div class="debug-legend">
+            <span class="legend-item"><i class="swatch policy"></i> Model Pick %</span>
+            <span class="legend-item"><i class="swatch mcts"></i> MCTS Search %</span>
+            <span class="legend-item"><i class="swatch qpos"></i> Good Move (&gt; 0)</span>
+            <span class="legend-item"><i class="swatch qneg"></i> Bad Move (&lt; 0)</span>
+            <span id="debug-q-source" class="pill">1-Turn Lookahead</span>
+          </div>
+        </div>
+        <div id="debug-policy-q-chart" class="debug-chart-wrap"></div>
+        <div id="debug-tooltip" class="debug-tooltip hidden"></div>
+
+        <div class="eval-timeline-section">
+          <div class="eval-timeline-header">
+            <span>Game Evaluation Timeline (White) — <strong style="color:#4c9aff">Solid: Lookahead Eval</strong> · <strong style="color:#3fb950">Dashed: Instant Board Guess</strong> (tap move to jump)</span>
+            <span id="debug-eval-stats" class="meta-text"></span>
+          </div>
+          <div id="eval-timeline-chart" class="eval-timeline-chart"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TRAIN TAB (Read-Only Telemetry from v4 Overnight Run) -->
+    <section id="tab-train" class="tab-panel">
+      <div class="train-grid">
+        <div class="card static-summary-card">
+          <div class="card-header">
+            <h2>v4 Overnight Training Run Summary (Static Archive)</h2>
+            <span class="pill running">Completed · Ep 1,143</span>
+          </div>
+          <p class="empty-hint" style="margin-bottom: 12px;">
+            This GitHub Pages edition is 100% static (no live GPU trainer attached). Below are the recorded telemetry curves from the <strong>24.33-hour, 73,152-game</strong> Apple Silicon MPS <code>bf16</code> training run of <strong>v4 Best</strong> (8-layer, d=256, Sandwich-Norm + QK-Norm + <code>coord_mlp</code> + <code>draw2</code> + <code>spatial_tanh</code> + policy-surprise weighted replay).
+          </p>
+          <div id="arena-summary-grid" class="telemetry-grid"></div>
+          <div class="download-row" style="margin-top: 10px;">
+            <a id="btn-dl-pt-train" class="btn primary small dl-btn" href="./models/los_alamos_v4_ep1143.pt" download="los_alamos_v4_ep1143.pt">
+              Download v4 Checkpoint (.pt · 21.2 MB)
+            </a>
+            <a id="btn-dl-bin-train" class="btn secondary small dl-btn" href="./models/los_alamos_v4_ep1143_fp16.bin" download="los_alamos_v4_ep1143_fp16.bin">
+              Download Browser Weights (.bin fp16 · 10.6 MB)
+            </a>
+          </div>
+          <div class="train-live-status">
+            Reproduce locally with PyTorch: <code>uv run los-alamos train --device mps --preset medium --activation silu --games-per-iter 64 --sims 64</code>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card-header">
+            <h2>Policy Convergence &amp; Epoch Telemetry</h2>
+            <span class="meta-text" id="train-device-label">device: mps (bf16 archive)</span>
+          </div>
+          <div id="epoch-telemetry-cards" class="telemetry-grid"></div>
+          <div id="metrics-chart" class="metrics-chart"></div>
+          <div class="table-wrap">
+            <table class="metrics-table">
+              <thead>
+                <tr>
+                  <th>Iter</th>
+                  <th>Elapsed</th>
+                  <th>W / B / S (KvK·Rep)</th>
+                  <th>Model% / RandDev</th>
+                  <th>Depth / Term% / Cache%</th>
+                  <th>Policy L</th>
+                  <th>Fresh P-L</th>
+                  <th>KL Err</th>
+                  <th>Top-1</th>
+                  <th>Fresh Top-1</th>
+                  <th>Value L</th>
+                  <th>Fresh V-L / Acc</th>
+                </tr>
+              </thead>
+              <tbody id="metrics-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ABOUT & RULES TAB -->
+    <section id="tab-flagged" class="tab-panel">
+      <div class="card">
+        <div class="card-header">
+          <h2>Los Alamos Chess Rules &amp; Browser Architecture</h2>
+        </div>
+        <div class="rules-grid">
+          <div class="telemetry-card">
+            <h3>Game Rules (6×6 Los Alamos)</h3>
+            <div class="t-row"><span>Board</span><strong>6×6 (no bishops)</strong></div>
+            <div class="t-row"><span>Opening</span><strong>RNQKNR / PPPPPP</strong></div>
+            <div class="t-row"><span>Promotion</span><strong>Auto-Queen on rank 1/6</strong></div>
+            <div class="t-row"><span>Victory</span><strong>Capture opponent's King</strong></div>
+            <div class="t-row"><span>Draws</span><strong>K vs K · 2-fold rep · 200 plies</strong></div>
+            <div class="t-row"><span>Special moves</span><strong>No castling, double push, or e.p.</strong></div>
+          </div>
+          <div class="telemetry-card">
+            <h3>Browser Engine Stack</h3>
+            <div class="t-row"><span>Model format</span><strong>LAZ1 fp16 (10.6 MB)</strong></div>
+            <div class="t-row"><span>PyTorch export</span><strong>Weights-only .pt (21.2 MB)</strong></div>
+            <div class="t-row"><span>Compute kernel</span><strong>Inline WASM f32x4 SIMD</strong></div>
+            <div class="t-row"><span>Threading</span><strong>Background Web Worker</strong></div>
+            <div class="t-row"><span>Caching</span><strong>Browser Cache API (offline reuse)</strong></div>
+            <div class="t-row"><span>External CDNs</span><strong>None (zero-dependency static)</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="./app.js?v=1"></script>
+</body>
+</html>

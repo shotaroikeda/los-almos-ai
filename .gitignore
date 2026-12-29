@@ -1,0 +1,12 @@
+# Python / tooling
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.DS_Store
+
+# Local training checkpoints & replay buffers (~4.2 GB)
+# Note: exported static site weights under site/models/ remain tracked.
+/checkpoints/
+/checkpoints_*/
