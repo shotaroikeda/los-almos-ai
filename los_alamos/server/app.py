@@ -424,6 +424,7 @@ class GameSessionManager:
         checkpoint: str,
         simulations: int,
         c_puct: float,
+        reuse_sufficient: bool = False,
     ) -> tuple[str, MCTSNode, dict[str, Any]]:
         effective_ckpt, evaluator = self._get_evaluator(checkpoint)
         mcts = BranchingMCTS(
@@ -439,22 +440,35 @@ class GameSessionManager:
         else:
             root = mcts.make_root(node.state, ply=node.ply)
 
-        stats = mcts.search(
-            root,
-            node.visited_states,
-            simulations,
-            move_history=node.move_history,
-            root_noise=False,
-        )
+        sims_to_run = simulations
+        if reuse_sufficient and root.is_expanded and root.has_nn_priors:
+            existing_sims = max(0, root.visit_count - 1)
+            sims_to_run = max(0, simulations - existing_sims)
+
+        fen = node.state.board.to_fen6(node.state.player)
+        if sims_to_run > 0 or not root.is_expanded or not root.has_nn_priors:
+            stats = mcts.search(
+                root,
+                node.visited_states,
+                sims_to_run,
+                move_history=node.move_history,
+                root_noise=False,
+            )
+            stats_arg = stats
+        else:
+            stats_arg = None
+
         self._mcts_roots[node.id] = (effective_ckpt, root)
         snapshot = serialize_mcts_tree(
             root,
-            stats=stats,
+            stats=stats_arg,
             checkpoint=effective_ckpt,
             max_depth=3,
             top_k=6,
             gamma=mcts.gamma,
         )
+        if stats_arg is None and node.mcts_snapshot is not None and node.mcts_snapshot.get("fen6") == fen:
+            snapshot["stats"] = node.mcts_snapshot.get("stats")
         node.mcts_snapshot = snapshot
         if node.nn_value_white is None and isinstance(evaluator, NeuralEvaluator):
             cached_eval = evaluator.cache._store.get((node.state.board.zobrist, int(node.state.player)))
@@ -479,7 +493,7 @@ class GameSessionManager:
             if req.c_puct is not None:
                 self.c_puct = req.c_puct
 
-            self._run_mcts_on_node(node, ckpt, sims, c_puct)
+            self._run_mcts_on_node(node, ckpt, sims, c_puct, reuse_sufficient=False)
             payload = self.get_state_payload()
             self.ws.broadcast_threadsafe({"type": "mcts_update", "mcts": node.mcts_snapshot})
             return payload
@@ -507,7 +521,7 @@ class GameSessionManager:
             if req.temperature is not None:
                 self.temperature = req.temperature
 
-            _, root, snapshot = self._run_mcts_on_node(node, ckpt, sims, c_puct)
+            _, root, snapshot = self._run_mcts_on_node(node, ckpt, sims, c_puct, reuse_sufficient=True)
             if root.is_terminal:
                 node.termination = root.termination
                 return self.get_state_payload()
@@ -556,6 +570,8 @@ class GameSessionManager:
                 "inherited_mcts_visits": 0,
                 "mcts_root_q": node.mcts_snapshot.get("root_value") if node.mcts_snapshot else None,
                 "mcts_root_visits": node.mcts_snapshot.get("root_visits") if node.mcts_snapshot else 0,
+                "ai_pick_uci": None,
+                "mcts_is_inherited": False,
                 "q_source": "terminal",
                 "policy_entropy": 0.0,
                 "moves": [],
@@ -599,20 +615,40 @@ class GameSessionManager:
         # Policy entropy H(P)
         entropy = -sum(p * math.log(max(p, 1e-12)) for p in priors.values())
 
-        # Merge MCTS stats if this node has been searched (note: skip snapshot saved from parent decision point)
+        # Merge MCTS stats if this node has explicit snapshot OR inherited visits in cached tree
+        fen = board.to_fen6(player)
         mcts_by_uci: dict[str, dict[str, Any]] = {}
-        has_mcts_for_this_node = False
+        has_explicit_mcts = False
         mcts_root_q = None
         mcts_root_visits = 0
-        if (
-            node.mcts_snapshot is not None
-            and node.mcts_snapshot.get("fen6") == board.to_fen6(player)
-        ):
-            has_mcts_for_this_node = True
+        if node.mcts_snapshot is not None and node.mcts_snapshot.get("fen6") == fen:
+            has_explicit_mcts = True
             mcts_root_q = node.mcts_snapshot.get("root_value")
             mcts_root_visits = int(node.mcts_snapshot.get("root_visits") or 0)
             for b in node.mcts_snapshot.get("branches", []):
                 mcts_by_uci[str(b["move_uci"])] = b
+
+        cached_mcts = self._mcts_roots.get(node.id)
+        cached_root = (
+            cached_mcts[1]
+            if (cached_mcts is not None and cached_mcts[0] == effective_ckpt and cached_mcts[1].is_expanded)
+            else None
+        )
+        total_child_visits = 0
+        if cached_root is not None:
+            total_child_visits = sum(
+                cached_root.children[m].visit_count
+                for m in legal
+                if m in cached_root.children
+            )
+        has_inherited_mcts = (not has_explicit_mcts) and total_child_visits > 0
+        has_any_mcts = has_explicit_mcts or has_inherited_mcts
+
+        inh_q: float | None = None
+        inh_visits = 0
+        if has_inherited_mcts and cached_root is not None:
+            inh_q = cached_root.mean_value()
+            inh_visits = cached_root.visit_count
 
         move_items: list[dict[str, Any]] = []
         one_ply_val = 0.0
@@ -628,10 +664,20 @@ class GameSessionManager:
 
             one_ply_val += float(priors[m]) * float(nn_q)
 
-            m_info = mcts_by_uci.get(uci)
-            mcts_visits = int(m_info["visits"]) if m_info is not None else None
-            mcts_share = float(m_info["visit_share"]) if m_info is not None else None
-            mcts_q = float(m_info["q_value"]) if (m_info is not None and (m_info.get("visits") or 0) > 0) else None
+            if cached_root is not None and has_any_mcts:
+                ch = cached_root.children.get(m)
+                mcts_visits = ch.visit_count if ch is not None else 0
+                mcts_share = (mcts_visits / total_child_visits) if total_child_visits > 0 else 0.0
+                mcts_q = ch.child_mean_value_from_parent(0.99) if (ch is not None and mcts_visits > 0) else None
+            elif has_explicit_mcts:
+                m_info = mcts_by_uci.get(uci)
+                mcts_visits = int(m_info["visits"]) if m_info is not None else None
+                mcts_share = float(m_info["visit_share"]) if m_info is not None else None
+                mcts_q = float(m_info["q_value"]) if (m_info is not None and (m_info.get("visits") or 0) > 0) else None
+            else:
+                mcts_visits = None
+                mcts_share = None
+                mcts_q = None
             effective_q = mcts_q if mcts_q is not None else nn_q
 
             move_items.append(
@@ -653,28 +699,26 @@ class GameSessionManager:
         one_ply_val_white = one_ply_val if player == Player.WHITE else -one_ply_val
         node.one_ply_value_white = one_ply_val_white
 
-        inh_q: float | None = None
-        inh_visits = 0
-        if not has_mcts_for_this_node:
-            cached_mcts = self._mcts_roots.get(node.id)
-            if (
-                cached_mcts is not None
-                and cached_mcts[0] == effective_ckpt
-                and cached_mcts[1].visit_count >= 2
-            ):
-                inh_q = cached_mcts[1].mean_value()
-                inh_visits = cached_mcts[1].visit_count
-
-        if has_mcts_for_this_node:
+        ai_pick_uci: str | None = None
+        any_visited = any((item["mcts_visits"] or 0) > 0 for item in move_items)
+        if has_any_mcts and any_visited:
             move_items.sort(
                 key=lambda item: (
                     item["mcts_visits"] if item["mcts_visits"] is not None else -1,
+                    item["mcts_q_value"] if item["mcts_q_value"] is not None else -math.inf,
                     item["policy_prob"],
                 ),
                 reverse=True,
             )
+            ai_pick_uci = move_items[0]["move_uci"]
         else:
             move_items.sort(key=lambda item: item["policy_prob"], reverse=True)
+
+        q_source = (
+            f"MCTS (N={mcts_root_visits})"
+            if has_explicit_mcts
+            else (f"Inherited MCTS (N={inh_visits})" if has_inherited_mcts else "Direct Net Eval (-γV(s'))")
+        )
 
         return {
             "checkpoint": effective_ckpt,
@@ -687,7 +731,9 @@ class GameSessionManager:
             "inherited_mcts_visits": inh_visits,
             "mcts_root_q": mcts_root_q,
             "mcts_root_visits": mcts_root_visits,
-            "q_source": f"MCTS (N={mcts_root_visits})" if has_mcts_for_this_node else "Direct Net Eval (-γV(s'))",
+            "ai_pick_uci": ai_pick_uci,
+            "mcts_is_inherited": has_inherited_mcts,
+            "q_source": q_source,
             "policy_entropy": round(float(entropy), 4),
             "moves": move_items,
         }

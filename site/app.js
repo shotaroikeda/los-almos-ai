@@ -88,7 +88,7 @@ let rpcSeq = 0;
 const rpcPending = new Map();
 
 function initWorker() {
-  worker = new Worker("./engine_worker.js?v=1");
+  worker = new Worker("./engine_worker.js?v=2");
   worker.onmessage = (evt) => {
     const { id, ok, result, error } = evt.data || {};
     const entry = rpcPending.get(id);
@@ -126,6 +126,7 @@ let dragGhostEl = null;
 let aiBusy = false;
 let expandedMctsPaths = new Set();
 let hoveredMove = null;
+let pendingDownloadAction = null;
 
 const el = (id) => document.getElementById(id);
 
@@ -145,6 +146,80 @@ function getNeuralCheckpointEntry(ckptId = null) {
 function isModelLoaded(ckptId) {
   if (!ckptId || ckptId === "uniform-mcts") return true;
   return Boolean(appState?.model_status?.loaded_ids?.includes(ckptId));
+}
+
+function needsCheckpointDownload(ckptId = null) {
+  const id = ckptId || el("sel-checkpoint")?.value || appState?.settings?.checkpoint;
+  return Boolean(id && id !== "uniform-mcts" && !isModelLoaded(id));
+}
+
+function shortCkptLabel(ckptId) {
+  const id = ckptId || appState?.settings?.checkpoint || "uniform-mcts";
+  if (id === "uniform-mcts") return "Uniform MCTS";
+  const found = (manifest?.checkpoints || []).find((c) => c.id === id);
+  if (found && found.short_label) return found.short_label;
+  return id;
+}
+
+function updateMatchSummary() {
+  const summaryEl = el("match-summary-text");
+  if (!summaryEl || !appState) return;
+  const sideMap = {
+    white: "White",
+    black: "Black",
+    both: "Human vs Human",
+    none: "AI vs AI",
+  };
+  const side = el("sel-side")?.value || appState.settings?.human_side || "white";
+  const ckpt = el("sel-checkpoint")?.value || appState.settings?.checkpoint || "uniform-mcts";
+  const sims = Number(el("rng-sims")?.value || appState.settings?.simulations || 100);
+  const temp = Number(el("rng-temp")?.value ?? appState.settings?.temperature ?? 0);
+  const parts = [sideMap[side] || side, shortCkptLabel(ckpt), `${sims} sims`];
+  if (temp > 0.001) parts.push(`T=${temp.toFixed(2)}`);
+  summaryEl.textContent = parts.join(" · ");
+}
+
+function openSettingsModal() {
+  const modal = el("settings-modal");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+}
+
+function closeSettingsModal() {
+  const modal = el("settings-modal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+}
+
+function openDownloadModal(reasonText, onReady = null) {
+  const modal = el("download-modal");
+  if (!modal) return;
+  closeSettingsModal();
+  const entry = getNeuralCheckpointEntry(el("sel-checkpoint")?.value);
+  const name = entry ? entry.short_label : "v4 AI";
+  const sizeLabel = entry ? entry.fp16_size_label : "10.6 MB";
+  const reason = reasonText || "start playing";
+  el("dl-modal-msg").textContent = `A neural-network checkpoint (${name}, ${sizeLabel}) needs to be downloaded before you can ${reason}. It runs locally in your browser via WASM SIMD and is cached for future visits.`;
+  const confirmBtn = el("btn-dl-modal-confirm");
+  confirmBtn.disabled = false;
+  confirmBtn.textContent = `Download & Load ${name} (${sizeLabel})`;
+  el("btn-dl-modal-uniform").disabled = false;
+  el("btn-dl-modal-cancel").disabled = false;
+  if (!modelLoading) {
+    el("dl-modal-progress-wrap").classList.add("hidden");
+    el("dl-modal-progress-fill").style.width = "0%";
+    el("dl-modal-progress-text").textContent = `0.0 / ${sizeLabel} (0%)`;
+  }
+  pendingDownloadAction = onReady;
+  modal.classList.remove("hidden");
+}
+
+function closeDownloadModal(force = false) {
+  if (modelLoading && !force) return;
+  const modal = el("download-modal");
+  if (!modal) return;
+  modal.classList.add("hidden");
+  pendingDownloadAction = null;
 }
 
 function initTabs() {
@@ -183,15 +258,34 @@ async function ensureModelLoaded(ckptId = null) {
   const progWrap = el("model-progress-wrap");
   const progFill = el("model-progress-fill");
   const progText = el("model-progress-text");
+  const dlWrap = el("dl-modal-progress-wrap");
+  const dlFill = el("dl-modal-progress-fill");
+  const dlText = el("dl-modal-progress-text");
+  const dlConfirm = el("btn-dl-modal-confirm");
+  const dlUniform = el("btn-dl-modal-uniform");
+  const dlCancel = el("btn-dl-modal-cancel");
   const badge = el("model-status-badge");
   const topPill = el("topbar-model-pill");
   const totalBytes = entry.fp16_size_bytes || 11095050;
 
+  const setProgress = (pct, txt) => {
+    progFill.style.width = `${pct}%`;
+    progText.textContent = txt;
+    if (dlFill) dlFill.style.width = `${pct}%`;
+    if (dlText) dlText.textContent = txt;
+  };
+
   loadBtn.disabled = true;
   loadBtn.textContent = `Downloading ${entry.short_label}...`;
+  if (dlConfirm) {
+    dlConfirm.disabled = true;
+    dlConfirm.textContent = `Downloading ${entry.short_label}...`;
+  }
+  if (dlUniform) dlUniform.disabled = true;
+  if (dlCancel) dlCancel.disabled = true;
   progWrap.classList.remove("hidden");
-  progFill.style.width = "0%";
-  progText.textContent = `0.0 / ${entry.fp16_size_label} (0%)`;
+  if (dlWrap) dlWrap.classList.remove("hidden");
+  setProgress(0, `0.0 / ${entry.fp16_size_label} (0%)`);
   badge.textContent = `Loading · ${entry.fp16_size_label}`;
   badge.className = "pill loading";
   topPill.textContent = `Loading ${entry.fp16_size_label}...`;
@@ -208,8 +302,7 @@ async function ensureModelLoaded(ckptId = null) {
         if (cachedResp) {
           buffer = await cachedResp.arrayBuffer();
           fromCache = true;
-          progFill.style.width = "100%";
-          progText.textContent = `${entry.fp16_size_label} (from cache)`;
+          setProgress(100, `${entry.fp16_size_label} (from cache)`);
         }
       } catch (_err) {
         // Cache API unavailable (e.g. strict privacy mode) — fall back to network fetch
@@ -230,8 +323,7 @@ async function ensureModelLoaded(ckptId = null) {
           chunks.push(value);
           received += value.byteLength;
           const pct = Math.min(99, Math.round((received / contentLen) * 100));
-          progFill.style.width = `${pct}%`;
-          progText.textContent = `${fmtMiB(received)} / ${fmtMiB(contentLen)} (${pct}%)`;
+          setProgress(pct, `${fmtMiB(received)} / ${fmtMiB(contentLen)} (${pct}%)`);
           badge.textContent = `Loading ${fmtMiB(received)} / ${fmtMiB(contentLen)}`;
         }
         const merged = new Uint8Array(received);
@@ -255,8 +347,7 @@ async function ensureModelLoaded(ckptId = null) {
       }
     }
 
-    progFill.style.width = "100%";
-    progText.textContent = `Initializing WASM SIMD engine...`;
+    setProgress(100, `Initializing WASM SIMD engine...`);
 
     const res = await workerCall("load_model", { model_id: entry.id, buffer }, [buffer]);
     appState = res.state;
@@ -266,13 +357,19 @@ async function ensureModelLoaded(ckptId = null) {
     return true;
   } catch (err) {
     console.error("Failed to load model:", err);
-    progText.textContent = `Error: ${err.message}`;
+    setProgress(0, `Error: ${err.message}`);
     badge.textContent = "Load Failed";
     badge.className = "pill";
     topPill.textContent = "Load Failed";
     topPill.className = "pill";
     loadBtn.disabled = false;
     loadBtn.textContent = `Retry Load (${entry.fp16_size_label})`;
+    if (dlConfirm) {
+      dlConfirm.disabled = false;
+      dlConfirm.textContent = `Retry Download (${entry.fp16_size_label})`;
+    }
+    if (dlUniform) dlUniform.disabled = false;
+    if (dlCancel) dlCancel.disabled = false;
     return false;
   } finally {
     modelLoading = false;
@@ -318,7 +415,7 @@ function renderModelPanel() {
     badge.textContent = `Active · ${simdLabel}`;
     badge.className = "pill running";
     topPill.textContent = `v4 Ready · ${simdLabel}`;
-    topPill.className = "pill running";
+    topPill.className = "pill pill-btn running";
     progWrap.classList.add("hidden");
   } else {
     loadBtn.disabled = false;
@@ -326,7 +423,7 @@ function renderModelPanel() {
     badge.textContent = "Not Loaded · 0 MB";
     badge.className = "pill";
     topPill.textContent = `v4 Not Loaded · ${entry.fp16_size_label}`;
-    topPill.className = "pill";
+    topPill.className = "pill pill-btn";
   }
 }
 
@@ -510,6 +607,10 @@ function clearBoardInteractionState() {
 function onBoardPointerDown(evt) {
   if (!canHumanMoveNow()) return;
   evt.preventDefault();
+  if (needsCheckpointDownload()) {
+    openDownloadModal("start playing against the AI", null);
+    return;
+  }
   const sq = clientToSquare(evt.clientX, evt.clientY);
   if (sq === null) return;
 
@@ -591,9 +692,9 @@ async function triggerAiMove() {
   clearBoardInteractionState();
   renderBoard();
   const selCkpt = el("sel-checkpoint").value || appState.settings.checkpoint;
-  if (selCkpt !== "uniform-mcts" && !isModelLoaded(selCkpt)) {
-    const ok = await ensureModelLoaded(selCkpt);
-    if (!ok) return;
+  if (needsCheckpointDownload(selCkpt)) {
+    openDownloadModal("run Force AI Move", () => triggerAiMove());
+    return;
   }
   aiBusy = true;
   renderStatus();
@@ -623,9 +724,9 @@ async function triggerAnalyze() {
   clearBoardInteractionState();
   renderBoard();
   const selCkpt = el("sel-checkpoint").value || appState.settings.checkpoint;
-  if (selCkpt !== "uniform-mcts" && !isModelLoaded(selCkpt)) {
-    const ok = await ensureModelLoaded(selCkpt);
-    if (!ok) return;
+  if (needsCheckpointDownload(selCkpt)) {
+    openDownloadModal("analyze this position", () => triggerAnalyze());
+    return;
   }
   aiBusy = true;
   renderStatus();
@@ -700,22 +801,38 @@ function renderEvalBar() {
   }
 }
 
-function renderMctsBranchNode(branch, pathKey, playedUci) {
+function renderMctsBranchNode(branch, pathKey, playedUci, aiPickUci = null) {
   const wrap = document.createElement("div");
   wrap.className = "mcts-node";
 
   const hasKids = branch.children && branch.children.length > 0;
   const isOpen = expandedMctsPaths.has(pathKey);
+  const isPlayed = branch.move_uci === playedUci;
+  const isAiPick = !playedUci && aiPickUci !== null && branch.move_uci === aiPickUci;
   const row = document.createElement("div");
-  row.className = "mcts-row" + (branch.move_uci === playedUci ? " played" : "");
+  row.className = "mcts-row" + (isPlayed ? " played" : isAiPick ? " aipick" : "");
 
   const toggle = document.createElement("span");
   toggle.className = "mcts-toggle";
   toggle.textContent = hasKids ? (isOpen ? "▾" : "▸") : "·";
 
+  const mvWrap = document.createElement("span");
+  mvWrap.className = "mcts-move-wrap";
   const mv = document.createElement("span");
   mv.className = "mcts-move";
   mv.textContent = branch.notation;
+  mvWrap.appendChild(mv);
+  if (isPlayed) {
+    const b = document.createElement("span");
+    b.className = "mcts-badge played";
+    b.textContent = "Played";
+    mvWrap.appendChild(b);
+  } else if (isAiPick) {
+    const b = document.createElement("span");
+    b.className = "mcts-badge aipick";
+    b.textContent = "AI Pick";
+    mvWrap.appendChild(b);
+  }
 
   const barWrap = document.createElement("div");
   barWrap.className = "visit-bar-wrap";
@@ -725,29 +842,31 @@ function renderMctsBranchNode(branch, pathKey, playedUci) {
   fill.style.width = `${Math.round((branch.visit_share || 0) * 100)}%`;
   bar.appendChild(fill);
   const vTxt = document.createElement("span");
-  vTxt.style.minWidth = "44px";
-  vTxt.textContent = `N=${branch.visits}`;
+  vTxt.className = "mcts-visits";
+  vTxt.textContent = `${branch.visits} (${Math.round((branch.visit_share || 0) * 100)}%)`;
   barWrap.append(bar, vTxt);
 
   const qEl = document.createElement("span");
-  const q = branch.q_value || 0;
-  qEl.className = "mcts-q " + (q > 0.05 ? "pos" : q < -0.05 ? "neg" : "neu");
-  qEl.textContent = `Q ${q >= 0 ? "+" : ""}${q.toFixed(2)}`;
-
-  const winEl = document.createElement("span");
-  winEl.textContent = `${Math.round((branch.win_prob || 0.5) * 100)}%`;
+  if (!branch.visits || branch.visits === 0) {
+    qEl.className = "mcts-q unvisited";
+    qEl.textContent = "unvisited";
+  } else {
+    const q = branch.q_value || 0;
+    qEl.className = "mcts-q " + (q > 0.05 ? "pos" : q < -0.05 ? "neg" : "neu");
+    qEl.textContent = `${q >= 0 ? "+" : ""}${q.toFixed(2)} (${Math.round((branch.win_prob ?? 0.5) * 100)}% win)`;
+  }
 
   const pEl = document.createElement("span");
-  pEl.style.color = "var(--muted)";
-  pEl.textContent = `P=${(branch.prior || 0).toFixed(2)}`;
+  pEl.className = "mcts-prior";
+  pEl.textContent = `Prior ${Math.round((branch.prior || 0) * 100)}%`;
 
-  row.append(toggle, mv, barWrap, qEl, winEl, pEl);
+  row.append(toggle, mvWrap, barWrap, qEl, pEl);
   wrap.appendChild(row);
 
   if (branch.pv && branch.pv.length > 0) {
     const pv = document.createElement("div");
     pv.className = "mcts-pv";
-    pv.textContent = `PV: ${branch.pv.join(" ")}${branch.termination_label ? ` [${branch.termination_label}]` : ""}`;
+    pv.textContent = `Line: ${branch.pv.join(" ")}${branch.termination_label ? ` [${branch.termination_label}]` : ""}`;
     wrap.appendChild(pv);
   }
 
@@ -755,7 +874,7 @@ function renderMctsBranchNode(branch, pathKey, playedUci) {
     const childrenBox = document.createElement("div");
     childrenBox.className = "mcts-children" + (isOpen ? "" : " hidden");
     branch.children.forEach((kid, idx) => {
-      childrenBox.appendChild(renderMctsBranchNode(kid, `${pathKey}.${idx}`, null));
+      childrenBox.appendChild(renderMctsBranchNode(kid, `${pathKey}.${idx}`, null, null));
     });
     wrap.appendChild(childrenBox);
     row.addEventListener("click", () => {
@@ -775,15 +894,18 @@ function renderMctsTree() {
   const mcts = appState?.mcts;
   if (!mcts || !mcts.branches) {
     meta.textContent = "No search data";
-    box.innerHTML = '<p class="empty-hint">No MCTS search data for this node yet. Click <strong>Analyze Position</strong> to inspect candidate branches.</p>';
+    box.innerHTML = '<p class="empty-hint">No MCTS search data for this board yet. Click <strong>Analyze Position</strong> to inspect candidate branches.</p>';
     return;
   }
   const s = mcts.stats;
   meta.textContent = s
-    ? `${mcts.checkpoint} · N=${mcts.root_visits} · ${s.sims_per_sec} sims/s · ${s.elapsed_ms}ms`
-    : `${mcts.checkpoint} · N=${mcts.root_visits}`;
+    ? `${mcts.checkpoint} · ${mcts.root_visits} total sims · ${s.sims_per_sec} sims/s · ${s.elapsed_ms}ms`
+    : `${mcts.checkpoint} · ${mcts.root_visits} total sims`;
   const played = mcts.played_move_uci || null;
-  mcts.branches.forEach((b, i) => box.appendChild(renderMctsBranchNode(b, `b${i}`, played)));
+  const temp = Number(el("rng-temp")?.value || 0);
+  const topBranch = mcts.branches.find((b) => b.visits > 0) || null;
+  const aiPickUci = !played && temp <= 0.001 && topBranch ? topBranch.move_uci : null;
+  mcts.branches.forEach((b, i) => box.appendChild(renderMctsBranchNode(b, `b${i}`, played, aiPickUci)));
 }
 
 function renderVariationBranch(nodeId, nodes, activeSet, currentId) {
@@ -876,10 +998,13 @@ function renderPolicyQDebugger() {
   const dbg = appState?.debug_eval;
   if (!dbg) return;
   const rawSource = dbg.q_source || "";
-  if (rawSource.toLowerCase().includes("mcts")) {
+  const lowerSrc = rawSource.toLowerCase();
+  if (lowerSrc.includes("inherited")) {
+    qBadge.textContent = `Inherited MCTS (${dbg.inherited_mcts_visits} sims)`;
+  } else if (lowerSrc.includes("mcts")) {
     const sims = dbg.mcts_root_visits ?? dbg.inherited_mcts_visits;
     qBadge.textContent = sims != null ? `MCTS Search (${sims} sims)` : "MCTS Search";
-  } else if (rawSource.toLowerCase().includes("terminal")) {
+  } else if (lowerSrc.includes("terminal")) {
     qBadge.textContent = "Game Over";
   } else {
     qBadge.textContent = "1-Turn Lookahead";
@@ -893,24 +1018,43 @@ function renderPolicyQDebugger() {
     return;
   }
 
+  const temp = Number(el("rng-temp")?.value || 0);
+  const targetSims = Number(el("rng-sims")?.value || 100);
+  const hasMctsBars = moves.some((m) => m.mcts_visit_share != null);
+  const hasVisitedMcts = moves.some((m) => (m.mcts_visits || 0) > 0);
+  const aiPickUci = dbg.ai_pick_uci || (hasVisitedMcts ? moves[0].move_uci : null);
+  const pickMove = aiPickUci ? moves.find((m) => m.move_uci === aiPickUci) : null;
+  const existingBoardSims = lowerSrc.includes("inherited")
+    ? Math.max(0, (dbg.inherited_mcts_visits || 0) - 1)
+    : lowerSrc.includes("mcts")
+      ? Math.max(0, (dbg.mcts_root_visits || 0) - 1)
+      : 0;
+  const extraSims = Math.max(0, targetSims - existingBoardSims);
+
   const fmtSigned = (v) => `${v >= 0 ? "+" : ""}${Number(v).toFixed(2)}`;
   const sideLabel = dbg.player_to_move === "white" ? "White" : "Black";
   const topP = [...moves].sort((a, b) => b.policy_prob - a.policy_prob)[0];
   const topQ = [...moves].sort((a, b) => b.effective_q - a.effective_q)[0];
   const fallbackNote = dbg.checkpoint === "uniform-mcts" && appState?.settings?.checkpoint !== "uniform-mcts" ? " (load v4 for neural priors)" : "";
-  const onePlyStr = typeof dbg.one_ply_value === "number" ? ` · 1-Turn Lookahead: ${fmtSigned(dbg.one_ply_value)}` : "";
-  const mctsStr = dbg.mcts_root_q != null
-    ? ` · MCTS Search: ${fmtSigned(dbg.mcts_root_q)}${dbg.mcts_root_visits != null ? ` (${dbg.mcts_root_visits} sims)` : ""}`
-    : (dbg.inherited_mcts_q != null ? ` · MCTS Search: ${fmtSigned(dbg.inherited_mcts_q)} (${dbg.inherited_mcts_visits} sims)` : "");
-  summary.textContent = `${dbg.checkpoint}${fallbackNote} · ${sideLabel}'s turn · Instant Guess: ${fmtSigned(dbg.nn_value)}${onePlyStr}${mctsStr}`;
+  const onePlyStr = typeof dbg.one_ply_value === "number" ? ` · 1-Turn: ${fmtSigned(dbg.one_ply_value)}` : "";
+  let pickHint = "";
+  if (hasVisitedMcts && temp > 0.001) {
+    pickHint = ` · Force AI Move → sampling MCTS % (T=${temp.toFixed(2)})`;
+  } else if (pickMove) {
+    const extraTxt = extraSims > 0 ? `, +${extraSims} sims on click` : "";
+    pickHint = ` · Force AI Move → ${pickMove.notation} (${Math.round((pickMove.mcts_visit_share || 0) * 100)}% visits, ${pickMove.mcts_visits} visits${extraTxt})`;
+  } else {
+    pickHint = " · No MCTS on this board yet — click Analyze Position to preview AI Pick";
+  }
+  summary.textContent = `${dbg.checkpoint}${fallbackNote} · ${sideLabel}'s turn · Instant Guess: ${fmtSigned(dbg.nn_value)}${onePlyStr}${pickHint}`;
   statsEl.textContent = `Top Pick: ${topP.notation} (${(topP.policy_prob * 100).toFixed(1)}%) · Best Score: ${topQ.notation} (${fmtSigned(topQ.effective_q)})`;
 
-  const colW = 54;
+  const colW = 62;
   const padL = 44;
   const padR = 16;
   const svgW = Math.max(680, padL + padR + moves.length * colW);
-  const pTop = 22;
-  const pH = 92;
+  const pTop = 32;
+  const pH = 90;
   const midGap = 24;
   const qTop = pTop + pH + midGap;
   const qH = 104;
@@ -938,26 +1082,51 @@ function renderPolicyQDebugger() {
 
   moves.forEach((m, idx) => {
     const cx = padL + idx * colW + colW / 2;
+    const isAiPickCol = aiPickUci !== null && temp <= 0.001 && m.move_uci === aiPickUci;
     const g = svgEl("g", { style: "cursor:pointer;" });
-    const bg = svgEl("rect", { x: padL + idx * colW + 2, y: pTop - 6, width: colW - 4, height: svgH - pTop - 2, rx: 5, fill: "transparent" });
+    const bg = svgEl("rect", {
+      x: padL + idx * colW + 2,
+      y: 2,
+      width: colW - 4,
+      height: svgH - 4,
+      rx: 6,
+      fill: isAiPickCol ? "rgba(179, 136, 255, 0.11)" : "transparent",
+      stroke: isAiPickCol ? "rgba(179, 136, 255, 0.65)" : "transparent",
+      "stroke-width": isAiPickCol ? 1.2 : 0,
+    });
     g.appendChild(bg);
+
+    if (isAiPickCol) {
+      g.appendChild(svgEl("rect", { x: cx - 22, y: 4, width: 44, height: 14, rx: 4, fill: "#b388ff" }));
+      const badgeTxt = svgEl("text", { x: cx, y: 14, "text-anchor": "middle", fill: "#0e1116", "font-size": 8.5, "font-weight": 800 });
+      badgeTxt.textContent = "AI PICK";
+      g.appendChild(badgeTxt);
+    }
 
     const pRatio = Math.min(1, (m.policy_prob || 0) / maxProb);
     const barH = Math.max(2, pRatio * pH);
-    const barW = m.mcts_visit_share != null ? 14 : 22;
-    const pX = m.mcts_visit_share != null ? cx - 15 : cx - 11;
+    const barW = hasMctsBars ? 14 : 22;
+    const pX = hasMctsBars ? cx - 15 : cx - 11;
     g.appendChild(svgEl("rect", { x: pX, y: pTop + pH - barH, width: barW, height: barH, rx: 3, fill: "#4c9aff" }));
 
-    let mH = 0;
-    if (m.mcts_visit_share != null) {
-      const mRatio = Math.min(1, m.mcts_visit_share / maxProb);
-      mH = Math.max(2, mRatio * pH);
-      g.appendChild(svgEl("rect", { x: cx + 1, y: pTop + pH - mH, width: 14, height: mH, rx: 3, fill: "#b388ff" }));
-    }
+    if (hasMctsBars) {
+      const pLbl = svgEl("text", { x: cx - 8, y: Math.max(pTop - 2, pTop + pH - barH - 3), "text-anchor": "middle", fill: "#9ecbff", "font-size": 8.5 });
+      pLbl.textContent = `${Math.round((m.policy_prob || 0) * 100)}%`;
+      g.appendChild(pLbl);
 
-    const pLbl = svgEl("text", { x: cx, y: Math.max(pTop - 4, pTop + pH - Math.max(barH, mH) - 4), "text-anchor": "middle", fill: "#9ecbff", "font-size": 9.5 });
-    pLbl.textContent = `${Math.round((m.policy_prob || 0) * 100)}%`;
-    g.appendChild(pLbl);
+      if ((m.mcts_visits || 0) > 0 && m.mcts_visit_share != null) {
+        const mRatio = Math.min(1, m.mcts_visit_share / maxProb);
+        const mH = Math.max(2, mRatio * pH);
+        g.appendChild(svgEl("rect", { x: cx + 1, y: pTop + pH - mH, width: 14, height: mH, rx: 3, fill: "#b388ff" }));
+        const mLbl = svgEl("text", { x: cx + 8, y: Math.max(pTop - 2, pTop + pH - mH - 3), "text-anchor": "middle", fill: "#d2a8ff", "font-size": 8.5, "font-weight": 700 });
+        mLbl.textContent = `${Math.round(m.mcts_visit_share * 100)}%`;
+        g.appendChild(mLbl);
+      }
+    } else {
+      const pLbl = svgEl("text", { x: cx, y: Math.max(pTop - 2, pTop + pH - barH - 3), "text-anchor": "middle", fill: "#9ecbff", "font-size": 9.5 });
+      pLbl.textContent = `${Math.round((m.policy_prob || 0) * 100)}%`;
+      g.appendChild(pLbl);
+    }
 
     const q = Math.max(-1, Math.min(1, m.effective_q || 0));
     const qBarH = Math.max(2, Math.abs(q) * (qH / 2));
@@ -968,32 +1137,39 @@ function renderPolicyQDebugger() {
     qLbl.textContent = `${q >= 0 ? "+" : ""}${q.toFixed(2)}`;
     g.appendChild(qLbl);
 
-    const mLbl = svgEl("text", { x: cx, y: svgH - 8, "text-anchor": "middle", fill: "#e6edf3", "font-size": 11, "font-weight": 600 });
+    const mLbl = svgEl("text", { x: cx, y: svgH - 8, "text-anchor": "middle", fill: isAiPickCol ? "#d2a8ff" : "#e6edf3", "font-size": 11, "font-weight": isAiPickCol ? 700 : 600 });
     mLbl.textContent = m.notation;
     g.appendChild(mLbl);
 
     g.addEventListener("mouseenter", () => {
-      bg.setAttribute("fill", "rgba(76, 154, 255, 0.14)");
+      bg.setAttribute("fill", isAiPickCol ? "rgba(179, 136, 255, 0.22)" : "rgba(76, 154, 255, 0.14)");
       hoveredMove = m;
       renderBoard();
-      const mctsLine = m.mcts_q_value != null
-        ? `<br>MCTS Score: <strong>${m.mcts_q_value >= 0 ? "+" : ""}${m.mcts_q_value.toFixed(3)}</strong> (${m.mcts_visits} visits, ${(m.mcts_visit_share * 100).toFixed(1)}%)`
-        : "";
-      tip.innerHTML = `<strong>${m.notation}</strong> (${m.move_uci})<br>Model Pick: <strong>${(m.policy_prob * 100).toFixed(2)}%</strong> · 1-Turn Score: <strong>${m.nn_q_value >= 0 ? "+" : ""}${m.nn_q_value.toFixed(3)}</strong>${mctsLine}`;
+      let mctsLine = "";
+      if (m.mcts_q_value != null && (m.mcts_visits || 0) > 0) {
+        mctsLine = `<br>MCTS Visits: <strong>${m.mcts_visits} (${(m.mcts_visit_share * 100).toFixed(1)}%)</strong> · Score: <strong>${m.mcts_q_value >= 0 ? "+" : ""}${m.mcts_q_value.toFixed(3)}</strong>`;
+      } else if (hasMctsBars) {
+        mctsLine = "<br>MCTS: <em>unvisited (0 visits)</em>";
+      }
+      const aiTag = isAiPickCol ? ' <span style="color:#d2a8ff;font-weight:700;">· AI Pick</span>' : "";
+      tip.innerHTML = `<strong>${m.notation}</strong> (${m.move_uci})${aiTag}<br>Model Pick: <strong>${(m.policy_prob * 100).toFixed(2)}%</strong> · 1-Turn Score: <strong>${m.nn_q_value >= 0 ? "+" : ""}${m.nn_q_value.toFixed(3)}</strong>${mctsLine}`;
       tip.classList.remove("hidden");
     });
     g.addEventListener("mouseleave", () => {
-      bg.setAttribute("fill", "transparent");
+      bg.setAttribute("fill", isAiPickCol ? "rgba(179, 136, 255, 0.11)" : "transparent");
       hoveredMove = null;
       tip.classList.add("hidden");
       renderBoard();
     });
     g.addEventListener("click", () => {
-      if (canHumanMoveNow()) {
-        hoveredMove = null;
-        selectedSq = null;
-        commitHumanMove(m.from_sq, m.to_sq);
+      if (!canHumanMoveNow()) return;
+      if (needsCheckpointDownload()) {
+        openDownloadModal("start playing against the AI", null);
+        return;
       }
+      hoveredMove = null;
+      selectedSq = null;
+      commitHumanMove(m.from_sq, m.to_sq);
     });
     svg.appendChild(g);
   });
@@ -1399,6 +1575,7 @@ function renderAll() {
   renderBoard();
   renderCheckpoints();
   renderModelPanel();
+  updateMatchSummary();
   renderMctsTree();
   renderVariationTree();
   renderPolicyQDebugger();
@@ -1406,13 +1583,71 @@ function renderAll() {
 }
 
 function bindControls() {
-  el("rng-sims").addEventListener("input", (e) => { el("val-sims").textContent = e.target.value; });
-  el("rng-cpuct").addEventListener("input", (e) => { el("val-cpuct").textContent = Number(e.target.value).toFixed(2); });
-  el("rng-temp").addEventListener("input", (e) => { el("val-temp").textContent = Number(e.target.value).toFixed(2); });
+  el("rng-sims").addEventListener("input", (e) => {
+    el("val-sims").textContent = e.target.value;
+    updateMatchSummary();
+    renderPolicyQDebugger();
+  });
+  el("rng-cpuct").addEventListener("input", (e) => {
+    el("val-cpuct").textContent = Number(e.target.value).toFixed(2);
+  });
+  el("rng-temp").addEventListener("input", (e) => {
+    el("val-temp").textContent = Number(e.target.value).toFixed(2);
+    updateMatchSummary();
+    renderMctsTree();
+    renderPolicyQDebugger();
+  });
   el("btn-flip").addEventListener("click", () => { flipped = !flipped; renderBoard(); });
   el("btn-load-model").addEventListener("click", () => ensureModelLoaded());
   el("btn-analyze").addEventListener("click", triggerAnalyze);
   el("btn-ai-move").addEventListener("click", triggerAiMove);
+
+  // Settings Modal
+  el("btn-open-settings").addEventListener("click", openSettingsModal);
+  el("match-summary-btn").addEventListener("click", openSettingsModal);
+  el("btn-close-settings").addEventListener("click", closeSettingsModal);
+  el("btn-settings-done").addEventListener("click", closeSettingsModal);
+  el("settings-modal").addEventListener("click", (e) => {
+    if (e.target === el("settings-modal")) closeSettingsModal();
+  });
+
+  // Topbar status pill shortcut
+  el("topbar-model-pill").addEventListener("click", () => {
+    if (needsCheckpointDownload()) openDownloadModal("play against the AI", null);
+    else openSettingsModal();
+  });
+
+  // Download Prompt Modal
+  el("btn-close-download").addEventListener("click", () => closeDownloadModal());
+  el("btn-dl-modal-cancel").addEventListener("click", () => closeDownloadModal());
+  el("download-modal").addEventListener("click", (e) => {
+    if (e.target === el("download-modal")) closeDownloadModal();
+  });
+  el("btn-dl-modal-confirm").addEventListener("click", async () => {
+    const selCkpt = el("sel-checkpoint").value || appState?.settings?.checkpoint;
+    const ok = await ensureModelLoaded(selCkpt);
+    if (ok) {
+      const next = pendingDownloadAction;
+      closeDownloadModal(true);
+      if (next) await next();
+    }
+  });
+  el("btn-dl-modal-uniform").addEventListener("click", async () => {
+    if (modelLoading) return;
+    el("sel-checkpoint").value = "uniform-mcts";
+    appState = await workerCall("settings", { checkpoint: "uniform-mcts" });
+    const next = pendingDownloadAction;
+    closeDownloadModal(true);
+    renderAll();
+    if (next) await next();
+  });
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      if (!el("download-modal").classList.contains("hidden")) closeDownloadModal();
+      else if (!el("settings-modal").classList.contains("hidden")) closeSettingsModal();
+    }
+  });
 
   el("sel-side").addEventListener("change", async () => {
     const side = el("sel-side").value;
@@ -1464,6 +1699,20 @@ async function boot() {
   el("rng-temp").value = appState.settings.temperature;
   el("val-temp").textContent = Number(appState.settings.temperature).toFixed(2);
   renderAll();
+
+  // For returning visitors who already cached the checkpoint, silently load from local Cache API (0 network bytes)
+  const entry = getNeuralCheckpointEntry(appState.settings.checkpoint);
+  if (entry && typeof caches !== "undefined") {
+    try {
+      const cache = await caches.open(MODEL_CACHE_NAME);
+      const cachedResp = await cache.match(entry.fp16_url);
+      if (cachedResp) {
+        await ensureModelLoaded(entry.id);
+      }
+    } catch (_err) {
+      // Cache API unavailable — wait for explicit user action to open Download Modal
+    }
+  }
 }
 
 boot().catch((err) => console.error("Boot failed:", err));

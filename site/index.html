@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Los Alamos AlphaZero — Play in Browser</title>
-  <link rel="stylesheet" href="./styles.css?v=1" />
+  <link rel="stylesheet" href="./styles.css?v=2" />
 </head>
 <body>
   <header class="topbar">
@@ -16,7 +16,7 @@
       </div>
     </div>
     <div class="topbar-right">
-      <span id="topbar-model-pill" class="pill">v4 Not Loaded · 0 MB</span>
+      <button id="topbar-model-pill" class="pill pill-btn" type="button">v4 Not Loaded · 0 MB</button>
       <nav class="tabs">
         <button class="tab-btn active" data-tab="play">Play &amp; MCTS Explorer</button>
         <button class="tab-btn" data-tab="train">Training Studio</button>
@@ -66,71 +66,16 @@
           </div>
         </div>
 
-        <!-- Right column: Controls + Model Load/Download + MCTS Branch Explorer + Variation Tree -->
+        <!-- Right column: Slim Match Bar + MCTS Branch Explorer + Variation Tree -->
         <div class="side-column">
-          <div class="card controls-card">
-            <div class="card-header">
-              <h2>Match &amp; AI Settings</h2>
-              <button id="btn-new-game" class="btn primary small">New Game</button>
-            </div>
-            <div class="controls-grid">
-              <label>
-                <span>Side</span>
-                <select id="sel-side">
-                  <option value="white">Play as White</option>
-                  <option value="black">Play as Black</option>
-                  <option value="both">Human vs Human</option>
-                  <option value="none">AI vs AI</option>
-                </select>
-              </label>
-              <label>
-                <span>Checkpoint <small id="ckpt-published" class="ckpt-ts"></small></span>
-                <select id="sel-checkpoint"></select>
-              </label>
-              <label class="span-2">
-                <span>MCTS Simulations: <strong id="val-sims">100</strong></span>
-                <input id="rng-sims" type="range" min="25" max="800" step="25" value="100" />
-              </label>
-              <label>
-                <span>c_puct: <strong id="val-cpuct">1.50</strong></span>
-                <input id="rng-cpuct" type="range" min="0.5" max="4.0" step="0.1" value="1.5" />
-              </label>
-              <label>
-                <span>Temperature: <strong id="val-temp">0.00</strong></span>
-                <input id="rng-temp" type="range" min="0.0" max="1.5" step="0.05" value="0.0" />
-              </label>
-            </div>
-
-            <!-- Model Loader & Checkpoint Downloads -->
-            <div class="model-panel">
-              <div class="model-panel-head">
-                <div>
-                  <strong id="model-title">v4 Best · Epoch 1143</strong>
-                  <div id="model-subtitle" class="meta-text">24.33h · 73,152 games · 5.54M params · 392.8 MFLOPs/pos</div>
-                </div>
-                <span id="model-status-badge" class="pill">Not Loaded · 0 MB</span>
-              </div>
-
-              <div class="model-load-row">
-                <button id="btn-load-model" class="btn primary small">Load v4 AI in Browser (10.6 MB)</button>
-                <span id="model-cache-hint" class="meta-text">Runs locally via WASM SIMD — cached after first load</span>
-              </div>
-
-              <div id="model-progress-wrap" class="model-progress-wrap hidden">
-                <div class="model-progress-bar">
-                  <div id="model-progress-fill" class="model-progress-fill" style="width: 0%"></div>
-                </div>
-                <span id="model-progress-text" class="meta-text">0.0 / 10.6 MB (0%)</span>
-              </div>
-
-              <div class="download-row">
-                <a id="btn-dl-pt" class="btn secondary small dl-btn" href="./models/los_alamos_v4_ep1143.pt" download="los_alamos_v4_ep1143.pt">
-                  Download v4 Checkpoint (.pt · 21.2 MB)
-                </a>
-                <a id="btn-dl-bin" class="btn secondary small dl-btn" href="./models/los_alamos_v4_ep1143_fp16.bin" download="los_alamos_v4_ep1143_fp16.bin">
-                  Download Browser Weights (.bin fp16 · 10.6 MB)
-                </a>
-              </div>
+          <div class="card match-bar-card">
+            <button id="match-summary-btn" class="match-summary-btn" type="button" title="Open Match &amp; AI Settings">
+              <span class="match-summary-label">Match:</span>
+              <span id="match-summary-text" class="match-summary-text">White · v4 · 100 sims</span>
+            </button>
+            <div class="match-bar-actions">
+              <button id="btn-open-settings" class="btn secondary small" type="button">Settings</button>
+              <button id="btn-new-game" class="btn primary small" type="button">New Game</button>
             </div>
           </div>
 
@@ -164,6 +109,7 @@
           <div class="debug-legend">
             <span class="legend-item"><i class="swatch policy"></i> Model Pick %</span>
             <span class="legend-item"><i class="swatch mcts"></i> MCTS Search %</span>
+            <span class="legend-item"><i class="swatch aipick"></i> AI Pick</span>
             <span class="legend-item"><i class="swatch qpos"></i> Good Move (&gt; 0)</span>
             <span class="legend-item"><i class="swatch qneg"></i> Bad Move (&lt; 0)</span>
             <span id="debug-q-source" class="pill">1-Turn Lookahead</span>
@@ -269,6 +215,108 @@
     </section>
   </main>
 
-  <script src="./app.js?v=2"></script>
+  <!-- Match & AI Settings Modal -->
+  <div id="settings-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <h2 id="settings-modal-title">Match &amp; AI Settings</h2>
+        <button id="btn-close-settings" class="modal-close" type="button" aria-label="Close settings">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="controls-grid">
+          <label>
+            <span>Side</span>
+            <select id="sel-side">
+              <option value="white">Play as White</option>
+              <option value="black">Play as Black</option>
+              <option value="both">Human vs Human</option>
+              <option value="none">AI vs AI</option>
+            </select>
+          </label>
+          <label>
+            <span>Checkpoint <small id="ckpt-published" class="ckpt-ts"></small></span>
+            <select id="sel-checkpoint"></select>
+          </label>
+          <label class="span-2">
+            <span>MCTS Simulations: <strong id="val-sims">100</strong></span>
+            <input id="rng-sims" type="range" min="25" max="800" step="25" value="100" />
+          </label>
+          <label>
+            <span>c_puct: <strong id="val-cpuct">1.50</strong></span>
+            <input id="rng-cpuct" type="range" min="0.5" max="4.0" step="0.1" value="1.5" />
+          </label>
+          <label>
+            <span>Temperature: <strong id="val-temp">0.00</strong></span>
+            <input id="rng-temp" type="range" min="0.0" max="1.5" step="0.05" value="0.0" />
+          </label>
+        </div>
+
+        <!-- Model Loader & Checkpoint Downloads -->
+        <div class="model-panel">
+          <div class="model-panel-head">
+            <div>
+              <strong id="model-title">v4 Best · Epoch 1143</strong>
+              <div id="model-subtitle" class="meta-text">24.33h · 73,152 games · 5.54M params · 392.8 MFLOPs/pos</div>
+            </div>
+            <span id="model-status-badge" class="pill">Not Loaded · 0 MB</span>
+          </div>
+
+          <div class="model-load-row">
+            <button id="btn-load-model" class="btn primary small" type="button">Load v4 AI in Browser (10.6 MB)</button>
+            <span id="model-cache-hint" class="meta-text">Runs locally via WASM SIMD — cached after first load</span>
+          </div>
+
+          <div id="model-progress-wrap" class="model-progress-wrap hidden">
+            <div class="model-progress-bar">
+              <div id="model-progress-fill" class="model-progress-fill" style="width: 0%"></div>
+            </div>
+            <span id="model-progress-text" class="meta-text">0.0 / 10.6 MB (0%)</span>
+          </div>
+
+          <div class="download-row">
+            <a id="btn-dl-pt" class="btn secondary small dl-btn" href="./models/los_alamos_v4_ep1143.pt" download="los_alamos_v4_ep1143.pt">
+              Download v4 Checkpoint (.pt · 21.2 MB)
+            </a>
+            <a id="btn-dl-bin" class="btn secondary small dl-btn" href="./models/los_alamos_v4_ep1143_fp16.bin" download="los_alamos_v4_ep1143_fp16.bin">
+              Download Browser Weights (.bin fp16 · 10.6 MB)
+            </a>
+          </div>
+        </div>
+      </div>
+      <div class="modal-actions">
+        <button id="btn-settings-done" class="btn primary small" type="button">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Checkpoint Download Prompt Modal -->
+  <div id="download-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="dl-modal-title">
+    <div class="modal-dialog modal-dialog-sm">
+      <div class="modal-header">
+        <h2 id="dl-modal-title">Download AI Checkpoint</h2>
+        <button id="btn-close-download" class="modal-close" type="button" aria-label="Close download prompt">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p id="dl-modal-msg" class="modal-copy">
+          A neural-network checkpoint needs to be downloaded before you can play or use Force AI Move. It runs locally in your browser via WASM SIMD and is cached for future visits.
+        </p>
+        <div id="dl-modal-progress-wrap" class="model-progress-wrap hidden">
+          <div class="model-progress-bar">
+            <div id="dl-modal-progress-fill" class="model-progress-fill" style="width: 0%"></div>
+          </div>
+          <span id="dl-modal-progress-text" class="meta-text">0.0 / 10.6 MB (0%)</span>
+        </div>
+      </div>
+      <div class="modal-actions modal-actions-stack">
+        <button id="btn-dl-modal-confirm" class="btn primary" type="button">Download &amp; Load v4 AI (10.6 MB)</button>
+        <div class="modal-actions-row">
+          <button id="btn-dl-modal-uniform" class="btn secondary small" type="button">Use Uniform MCTS (No Download)</button>
+          <button id="btn-dl-modal-cancel" class="btn secondary small" type="button">Cancel</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js?v=3"></script>
 </body>
 </html>

@@ -1885,12 +1885,23 @@ class StaticGameSessionManager {
     return this.getStatePayload();
   }
 
-  _runMctsOnNode(node, checkpoint, simulations, cPuct) {
+  _runMctsOnNode(node, checkpoint, simulations, cPuct, reuseSufficient = false) {
     const { effectiveCkpt, evaluator } = this._getEvaluator(checkpoint);
     const mcts = new BranchingMCTS(evaluator, { cPuct, batchSize: 8 });
     const cached = this.mctsRoots.get(node.id);
     const root = cached && cached.ckpt === effectiveCkpt ? cached.root : mcts.makeRoot(node.state, node.ply);
-    const stats = mcts.search(root, node.visitedKeys, simulations);
+    let simsToRun = simulations;
+    if (reuseSufficient && root.isExpanded && root.hasNnPriors) {
+      const existingSims = Math.max(0, root.visitCount - 1);
+      simsToRun = Math.max(0, simulations - existingSims);
+    }
+    const fen = node.state.board.toFen6(node.state.player);
+    let stats;
+    if (simsToRun > 0 || !root.isExpanded || !root.hasNnPriors) {
+      stats = mcts.search(root, node.visitedKeys, simsToRun);
+    } else {
+      stats = node.mctsSnapshot && node.mctsSnapshot.fen6 === fen ? node.mctsSnapshot.stats : null;
+    }
     this.mctsRoots.set(node.id, { ckpt: effectiveCkpt, root });
     const snapshot = serializeMctsTree(root, stats, effectiveCkpt, 3, 6, mcts.gamma);
     node.mctsSnapshot = snapshot;
@@ -1903,7 +1914,7 @@ class StaticGameSessionManager {
     if (req.checkpoint !== undefined) this.checkpointName = req.checkpoint;
     if (req.simulations !== undefined) this.simulations = Number(req.simulations);
     if (req.c_puct !== undefined) this.cPuct = Number(req.c_puct);
-    this._runMctsOnNode(node, this.checkpointName, this.simulations, this.cPuct);
+    this._runMctsOnNode(node, this.checkpointName, this.simulations, this.cPuct, false);
     return this.getStatePayload();
   }
 
@@ -1916,7 +1927,7 @@ class StaticGameSessionManager {
     if (req.c_puct !== undefined) this.cPuct = Number(req.c_puct);
     if (req.temperature !== undefined) this.temperature = Number(req.temperature);
 
-    const { root, snapshot, gamma } = this._runMctsOnNode(node, this.checkpointName, this.simulations, this.cPuct);
+    const { root, snapshot, gamma } = this._runMctsOnNode(node, this.checkpointName, this.simulations, this.cPuct, true);
     if (root.isTerminal) {
       node.termination = root.termination;
       return this.getStatePayload();
@@ -1961,6 +1972,8 @@ class StaticGameSessionManager {
         inherited_mcts_visits: 0,
         mcts_root_q: node.mctsSnapshot ? node.mctsSnapshot.root_value : null,
         mcts_root_visits: node.mctsSnapshot ? node.mctsSnapshot.root_visits : 0,
+        ai_pick_uci: null,
+        mcts_is_inherited: false,
         q_source: "terminal",
         policy_entropy: 0.0,
         moves: [],
@@ -2003,23 +2016,46 @@ class StaticGameSessionManager {
     for (const p of priors.values()) entropy -= p * Math.log(Math.max(p, 1e-12));
 
     const fen = board.toFen6(player);
-    let hasMcts = false;
+    let hasExplicitMcts = false;
     let mctsRootQ = null;
     let mctsRootVisits = 0;
     const mctsByUci = new Map();
     if (node.mctsSnapshot && node.mctsSnapshot.fen6 === fen) {
-      hasMcts = true;
+      hasExplicitMcts = true;
       mctsRootQ = node.mctsSnapshot.root_value;
       mctsRootVisits = node.mctsSnapshot.root_visits || 0;
       for (const br of node.mctsSnapshot.branches || []) mctsByUci.set(br.move_uci, br);
+    }
+
+    const cachedEntry = this.mctsRoots.get(node.id);
+    const cachedRoot =
+      cachedEntry && cachedEntry.ckpt === effectiveCkpt && cachedEntry.root.isExpanded
+        ? cachedEntry.root
+        : null;
+    let totalChildVisits = 0;
+    if (cachedRoot) {
+      for (const m of legal) {
+        const ch = cachedRoot.children.get(moveKey(m.fromSq, m.toSq));
+        if (ch) totalChildVisits += ch.visitCount;
+      }
+    }
+    const hasInheritedMcts = !hasExplicitMcts && totalChildVisits > 0;
+    const hasAnyMcts = hasExplicitMcts || hasInheritedMcts;
+
+    let inhQ = null;
+    let inhVisits = 0;
+    if (hasInheritedMcts && cachedRoot) {
+      inhQ = cachedRoot.meanValue();
+      inhVisits = cachedRoot.visitCount;
     }
 
     const moves = [];
     let onePlyVal = 0.0;
     for (let i = 0; i < legal.length; i++) {
       const m = legal[i];
+      const mk = moveKey(m.fromSq, m.toSq);
       const uci = moveUci(m.fromSq, m.toSq);
-      const p = priors.get(moveKey(m.fromSq, m.toSq)) || 0.0;
+      const p = priors.get(mk) || 0.0;
       let nnQ;
       let isTermMove;
       if (childTermVals.has(i)) {
@@ -2031,10 +2067,20 @@ class StaticGameSessionManager {
       }
       onePlyVal += p * nnQ;
 
-      const minfo = mctsByUci.get(uci);
-      const mVisits = minfo ? minfo.visits : null;
-      const mShare = minfo ? minfo.visit_share : null;
-      const mQ = minfo && minfo.visits > 0 ? minfo.q_value : null;
+      let mVisits = null;
+      let mShare = null;
+      let mQ = null;
+      if (cachedRoot && hasAnyMcts) {
+        const ch = cachedRoot.children.get(mk);
+        mVisits = ch ? ch.visitCount : 0;
+        mShare = totalChildVisits > 0 ? mVisits / totalChildVisits : 0.0;
+        mQ = ch && mVisits > 0 ? ch.childMeanValueFromParent(0.99) : null;
+      } else if (hasExplicitMcts) {
+        const minfo = mctsByUci.get(uci);
+        mVisits = minfo ? minfo.visits : null;
+        mShare = minfo ? minfo.visit_share : null;
+        mQ = minfo && minfo.visits > 0 ? minfo.q_value : null;
+      }
       const effQ = mQ !== null ? mQ : nnQ;
       moves.push({
         move_uci: uci,
@@ -2054,23 +2100,19 @@ class StaticGameSessionManager {
     const onePlyValWhite = player === WHITE ? onePlyVal : -onePlyVal;
     node.onePlyValueWhite = onePlyValWhite;
 
-    let inhQ = null;
-    let inhVisits = 0;
-    if (!hasMcts) {
-      const cached = this.mctsRoots.get(node.id);
-      if (cached && cached.ckpt === effectiveCkpt && cached.root.visitCount >= 2) {
-        inhQ = cached.root.meanValue();
-        inhVisits = cached.root.visitCount;
-      }
-    }
-
-    if (hasMcts) {
+    let aiPickUci = null;
+    const anyVisitedMove = moves.some((mv) => (mv.mcts_visits || 0) > 0);
+    if (hasAnyMcts && anyVisitedMove) {
       moves.sort((a, b) => {
         const na = a.mcts_visits !== null ? a.mcts_visits : -1;
         const nb = b.mcts_visits !== null ? b.mcts_visits : -1;
         if (nb !== na) return nb - na;
+        const qa = a.mcts_q_value !== null ? a.mcts_q_value : -Infinity;
+        const qb = b.mcts_q_value !== null ? b.mcts_q_value : -Infinity;
+        if (qb !== qa) return qb - qa;
         return b.policy_prob - a.policy_prob;
       });
+      aiPickUci = moves[0].move_uci;
     } else {
       moves.sort((a, b) => b.policy_prob - a.policy_prob);
     }
@@ -2086,7 +2128,13 @@ class StaticGameSessionManager {
       inherited_mcts_visits: inhVisits,
       mcts_root_q: mctsRootQ,
       mcts_root_visits: mctsRootVisits,
-      q_source: hasMcts ? `MCTS (N=${mctsRootVisits})` : "Direct Net Eval (-γV(s'))",
+      ai_pick_uci: aiPickUci,
+      mcts_is_inherited: hasInheritedMcts,
+      q_source: hasExplicitMcts
+        ? `MCTS (N=${mctsRootVisits})`
+        : hasInheritedMcts
+          ? `Inherited MCTS (N=${inhVisits})`
+          : "Direct Net Eval (-γV(s'))",
       policy_entropy: round4(entropy),
       moves,
     };
