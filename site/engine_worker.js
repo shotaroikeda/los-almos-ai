@@ -1264,13 +1264,13 @@ class BranchingMCTS {
     this.gamma = opts.gamma !== undefined ? opts.gamma : 0.99;
     this.fpuOpen = opts.fpuOpen !== undefined ? opts.fpuOpen : 0.20;
     this.fpuEnd = opts.fpuEnd !== undefined ? opts.fpuEnd : 0.50;
-    this.rootFpuOpen = opts.rootFpuOpen !== undefined ? opts.rootFpuOpen : 0.0;
-    this.rootFpuEnd = opts.rootFpuEnd !== undefined ? opts.rootFpuEnd : 0.0;
+    this.rootFpuOpen = opts.rootFpuOpen !== undefined ? opts.rootFpuOpen : 0.10;
+    this.rootFpuEnd = opts.rootFpuEnd !== undefined ? opts.rootFpuEnd : 0.50;
   }
 
-  fpuReductionFor(node, isCurrentBoard = false) {
+  fpuReductionFor(node) {
     const np = node.state.board.pieceCount;
-    if (isCurrentBoard || node.isNoisyRoot) return pieceScaledFpuReduction(np, this.rootFpuOpen, this.rootFpuEnd);
+    if (node.isNoisyRoot) return pieceScaledFpuReduction(np, this.rootFpuOpen, this.rootFpuEnd);
     return pieceScaledFpuReduction(np, this.fpuOpen, this.fpuEnd);
   }
 
@@ -1278,7 +1278,7 @@ class BranchingMCTS {
     return new MCTSNode(state, ply);
   }
 
-  _selectChildMove(parent, isCurrentBoard = false) {
+  _selectChildMove(parent) {
     const effParentN = Math.max(1, parent.visitCount + parent.virtualLoss);
     const sqrtParent = Math.sqrt(effParentN);
     const cPuct = this.cPuct;
@@ -1289,7 +1289,7 @@ class BranchingMCTS {
     for (const [mk, ch] of parent.children.entries()) {
       if (ch.visitCount > 0) visitedPriorSum += rawBase.get(mk) || 0.0;
     }
-    const cFpu = this.fpuReductionFor(parent, isCurrentBoard);
+    const cFpu = this.fpuReductionFor(parent);
     const qFpu = Math.max(-1.0, parentV - cFpu * Math.sqrt(Math.min(1.0, Math.max(0.0, visitedPriorSum))));
 
     let bestMk = -1;
@@ -1423,7 +1423,7 @@ class BranchingMCTS {
         inFlightPaths.push(path);
 
         while (node.isExpanded && !node.isTerminal) {
-          const mk = this._selectChildMove(node, node === root);
+          const mk = this._selectChildMove(node);
           pathVisited.add(node.state.key);
           let child = node.children.get(mk);
           if (child === undefined) {

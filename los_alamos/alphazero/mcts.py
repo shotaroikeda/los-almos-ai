@@ -289,8 +289,8 @@ class BranchingMCTS:
         gamma: float = 0.99,
         fpu_reduction: float = 0.20,
         fpu_reduction_end: float | None = 0.50,
-        root_fpu_reduction: float = 0.0,
-        root_fpu_reduction_end: float | None = 0.0,
+        root_fpu_reduction: float = 0.10,
+        root_fpu_reduction_end: float | None = 0.50,
         flag_path: Path | None = None,
     ) -> None:
         self.evaluator = evaluator
@@ -305,9 +305,9 @@ class BranchingMCTS:
         self.root_fpu_reduction_end = root_fpu_reduction_end
         self.flag_path = flag_path
 
-    def fpu_reduction_for(self, node: MCTSNode, *, is_current_board: bool = False) -> float:
+    def fpu_reduction_for(self, node: MCTSNode) -> float:
         n_pcs = node.state.board.piece_count
-        if is_current_board or node.is_noisy_root:
+        if node.is_noisy_root:
             if self.root_fpu_reduction_end is None:
                 return self.root_fpu_reduction
             return piece_scaled_fpu_reduction(
@@ -322,7 +322,7 @@ class BranchingMCTS:
     def make_root(self, state: BoardState, ply: int = 0) -> MCTSNode:
         return MCTSNode(state=state, ply=ply)
 
-    def _select_child_move(self, parent: MCTSNode, *, is_current_board: bool = False) -> tuple[Move, bool]:
+    def _select_child_move(self, parent: MCTSNode) -> tuple[Move, bool]:
         eff_parent_n = max(1, parent.visit_count + parent.virtual_loss)
         sqrt_parent = math.sqrt(eff_parent_n)
         c_puct = self.c_puct
@@ -332,7 +332,7 @@ class BranchingMCTS:
         visited_prior_sum = sum(
             raw_base.get(m, 0.0) for m, ch in parent.children.items() if ch.visit_count > 0
         )
-        c_fpu = self.fpu_reduction_for(parent, is_current_board=is_current_board)
+        c_fpu = self.fpu_reduction_for(parent)
         q_fpu = max(-1.0, parent_v - c_fpu * math.sqrt(min(1.0, max(0.0, visited_prior_sum))))
 
         best_move: Move | None = None
@@ -516,7 +516,7 @@ class BranchingMCTS:
                 in_flight_paths.append(path)
 
                 while node.is_expanded and not node.is_terminal:
-                    move, explored_over_q = self._select_child_move(node, is_current_board=(node is root))
+                    move, explored_over_q = self._select_child_move(node)
                     puct_decisions += 1
                     if explored_over_q:
                         puct_explore_overrides += 1

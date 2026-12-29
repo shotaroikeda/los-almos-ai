@@ -811,14 +811,6 @@ def test_piece_scaled_fpu_and_discounted_wdl_value_targets() -> None:
     assert mcts.fpu_reduction_for(n3) == pytest.approx(0.10 + 0.40 * (21.0 / 22.0))
     assert mcts.fpu_reduction_for(n2) == pytest.approx(0.50)
 
-    default_mcts = BranchingMCTS(UniformEvaluator(use_material_value=False))
-    n24_clean = default_mcts.make_root(BoardState(Board.los_alamos(), Player.WHITE))
-    assert default_mcts.fpu_reduction_for(n24_clean, is_current_board=True) == pytest.approx(0.0)
-    assert default_mcts.fpu_reduction_for(n24_clean, is_current_board=False) == pytest.approx(0.20)
-    n2_clean = default_mcts.make_root(BoardState(b2, Player.WHITE))
-    assert default_mcts.fpu_reduction_for(n2_clean, is_current_board=True) == pytest.approx(0.0)
-    assert default_mcts.fpu_reduction_for(n2_clean, is_current_board=False) == pytest.approx(0.50)
-
     # 2. Exact remaining-ply discounting in SelfPlayRunner._finalize_slot (even with skipped fast plies)
     gamma = 0.95
     runner = SelfPlayRunner(
