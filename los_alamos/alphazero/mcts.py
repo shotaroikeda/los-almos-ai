@@ -366,7 +366,7 @@ class BranchingMCTS:
                 eff_n = 0
                 q_from_parent = q_fpu
 
-            score = q_from_parent + c_puct * prior * sqrt_parent / (1.0 + eff_n)
+            score = q_from_parent + c_puct * prior * sqrt_parent / (1.0 + eff_n * eff_n)
             if score > best_score:
                 best_score = score
                 best_move = move

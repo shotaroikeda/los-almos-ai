@@ -1306,7 +1306,7 @@ class BranchingMCTS {
           qFromParent = (-gamma * child.valueSum - child.virtualLoss) / effN;
         }
       }
-      const score = qFromParent + cPuct * prior * sqrtParent / (1.0 + effN);
+      const score = qFromParent + cPuct * prior * sqrtParent / (1.0 + effN * effN);
       if (score > bestScore) {
         bestScore = score;
         bestMk = mk;
