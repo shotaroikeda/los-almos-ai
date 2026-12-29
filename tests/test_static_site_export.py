@@ -161,8 +161,8 @@ def test_node_engine_and_wasm_transformer_parity_with_pytorch() -> None:
         gamma=0.99,
         fpu_reduction=0.20,
         fpu_reduction_end=0.50,
-        root_fpu_reduction=0.10,
-        root_fpu_reduction_end=0.50,
+        root_fpu_reduction=0.0,
+        root_fpu_reduction_end=0.0,
     )
     kr_root = kr_mcts.make_root(BoardState(kr_board, kr_player), ply=0)
     kr_mcts.search(kr_root, set(), 64, root_noise=False)

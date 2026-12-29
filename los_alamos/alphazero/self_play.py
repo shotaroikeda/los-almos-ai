@@ -67,8 +67,8 @@ class SelfPlayConfig:
     gamma: float = 0.99
     fpu_reduction: float = 0.20
     fpu_reduction_end: float | None = 0.50
-    root_fpu_reduction: float = 0.10
-    root_fpu_reduction_end: float | None = 0.50
+    root_fpu_reduction: float = 0.0
+    root_fpu_reduction_end: float | None = 0.0
     temp_drop_ply: int = 12
     flag_path: Path | None = None
 
@@ -422,7 +422,7 @@ class SelfPlayRunner:
                     slot.in_flight_vl_paths.append(path)
 
                     while node.is_expanded and not node.is_terminal:
-                        move, explored_over_q = self.mcts._select_child_move(node)
+                        move, explored_over_q = self.mcts._select_child_move(node, is_current_board=(node is root))
                         tel.puct_decisions += 1
                         if explored_over_q:
                             tel.puct_explore_overrides += 1

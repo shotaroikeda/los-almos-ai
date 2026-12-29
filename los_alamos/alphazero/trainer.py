@@ -49,8 +49,8 @@ class TrainConfig:
     gamma: float = 0.99
     fpu_reduction: float = 0.20
     fpu_reduction_end: float | None = 0.50
-    root_fpu_reduction: float = 0.10
-    root_fpu_reduction_end: float | None = 0.50
+    root_fpu_reduction: float = 0.0
+    root_fpu_reduction_end: float | None = 0.0
     mcts_batch_size: int = 8  # leaves per game per GPU batch
     train_batch_size: int = 128
     train_steps: int = 48
