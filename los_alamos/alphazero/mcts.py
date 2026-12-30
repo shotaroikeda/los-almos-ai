@@ -734,10 +734,11 @@ def prune_policy_visits(
     c_puct: float = 1.5,
     gamma: float = 0.99,
 ) -> dict[Move, float]:
-    """Prune exploratory visits against the anchor move's raw Q(a*) using clean raw priors.
+    """Prune exploratory visits against raw Q(a*) using raw-PUCT-padded Q_pad(a) and clean raw priors.
 
-    - Moves with Q(a) >= Q(a*) keep 100% of their visits.
-    - Moves with Q(a) < Q(a*) are capped at floor(c_puct * P_raw(a) * sqrt(N) / (Q(a*) - Q(a)))
+    - Compute Q_pad(a) = Q(a) + c_puct * P_raw(a) * sqrt(N) / (1 + N_a).
+    - Moves with Q_pad(a) >= Q(a*) keep 100% of their visits.
+    - Moves with Q_pad(a) < Q(a*) are capped at floor(c_puct * P_raw(a) * sqrt(N) / (Q(a*) - Q_pad(a)))
       (exact k-th visit condition without -1).
     """
     raw_base = root.raw_priors if root.raw_priors else root.priors
@@ -760,12 +761,14 @@ def prune_policy_visits(
         if m == a_star:
             pruned[m] = float(ch.visit_count)
             continue
+        p_raw = raw_base.get(m, 0.0)
         q_m = ch.child_mean_value_from_parent(gamma=gamma)
-        if q_m >= q_star:
+        q_pad = q_m + c_puct * p_raw * sqrt_n / (1.0 + ch.visit_count)
+        if q_pad >= q_star:
             pruned[m] = float(ch.visit_count)
             continue
-        gap = q_star - q_m
-        n_max = math.floor(c_puct * raw_base.get(m, 0.0) * sqrt_n / max(gap, 1e-9))
+        gap = q_star - q_pad
+        n_max = math.floor(c_puct * p_raw * sqrt_n / max(gap, 1e-9))
         kept = min(float(ch.visit_count), float(max(0, n_max)))
         if kept > 0.0:
             pruned[m] = kept

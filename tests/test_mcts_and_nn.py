@@ -1096,7 +1096,9 @@ def test_policy_surprise_weighted_replay_and_legacy_backfill(tmp_path: Path) -> 
 
 
 def test_entropy_cosine_temp_and_raw_q_policy_pruning() -> None:
-    """Verify tau_cos1 bounds, raw_priors immutability, and exact floor(F) raw-Q pruning."""
+    """Verify tau_cos1 bounds, raw_priors immutability, and PUCT_raw-padded Q_pad pruning."""
+    import math
+
     from los_alamos.alphazero.mcts import (
         MCTSNode,
         add_dirichlet_noise,
@@ -1107,8 +1109,8 @@ def test_entropy_cosine_temp_and_raw_q_policy_pruning() -> None:
 
     state = BoardState(Board.los_alamos(), Player.WHITE)
     legal = all_legal_moves(state.board, state.player)
-    assert len(legal) >= 4
-    m0, m1, m2, m3 = legal[:4]
+    assert len(legal) >= 5
+    m0, m1, m2, m3, m4 = legal[:5]
 
     # 1. tau_cos1 == 1.0 on uniform priors, and in (1.0, 2.0] on peaked priors
     uniform_p = {m: 1.0 / len(legal) for m in legal}
@@ -1128,16 +1130,18 @@ def test_entropy_cosine_temp_and_raw_q_policy_pruning() -> None:
     assert node.priors[m1] > peaked_p[m1]
     assert node.is_noisy_root is True
 
-    # 3. prune_policy_visits uses raw Q(a*) and exact floor(F) WITHOUT -1:
-    #    - m0: anchor (N=40, P_raw=0.70, Q=+0.50)
-    #    - m1: higher-Q discovery (N=5, P_raw=0.01, Q=+0.90 >= +0.50) -> keeps ALL 5
-    #    - m2: close runner-up (N=10, P_raw=0.20, Q=+0.20, gap=0.30, sqrt(60)=7.746)
-    #          F = 1.5 * 0.20 * sqrt(60) / 0.30 = 7.746 -> floor(F) = 7 (with -1 it would be 6!)
-    #    - m3: low-Q exploratory probe (N=5, P_raw=0.01, Q=-0.40, gap=0.90)
-    #          F = 1.5 * 0.01 * sqrt(60) / 0.90 = 0.129 -> floor(F) = 0 -> pruned completely
+    # 3. prune_policy_visits pads non-optimal Q(a) with raw PUCT bonus (total N=70, sqrt(70)=8.3666):
+    #    - m0: anchor (N=40, P_raw=0.70, Q=+0.50) -> keeps 40
+    #    - m1: higher-Q discovery (N=5, P_raw=0.01, Q=+0.90) -> keeps 5
+    #    - m2: plausible runner-up (N=10, P_raw=0.20, Q=+0.20):
+    #          Q_pad = 0.20 + 1.5 * 0.20 * sqrt(70) / 11 = 0.4282, gap = 0.0718 -> F > 10 -> keeps ALL 10
+    #    - m3: partial-prune move (N=10, P_raw=0.08, Q=+0.05):
+    #          Q_pad = 0.05 + 1.5 * 0.08 * sqrt(70) / 11 = 0.1413, gap = 0.3587
+    #          F = 1.5 * 0.08 * sqrt(70) / 0.3587 = 2.799 -> floor(F) = 2
+    #    - m4: clear blunder (N=5, P_raw=0.01, Q=-0.40) -> F < 1 -> pruned completely (0)
     gamma = 0.99
     root = MCTSNode(state=state, ply=0, is_expanded=True, has_nn_priors=True)
-    root.raw_priors = {m0: 0.70, m1: 0.01, m2: 0.20, m3: 0.01}
+    root.raw_priors = {m0: 0.70, m1: 0.01, m2: 0.20, m3: 0.08, m4: 0.01}
     root.priors = dict(root.raw_priors)
 
     def _mk_child(mv: Move, visits: int, q_from_parent: float) -> MCTSNode:
@@ -1150,20 +1154,28 @@ def test_entropy_cosine_temp_and_raw_q_policy_pruning() -> None:
         m0: _mk_child(m0, 40, 0.50),
         m1: _mk_child(m1, 5, 0.90),
         m2: _mk_child(m2, 10, 0.20),
-        m3: _mk_child(m3, 5, -0.40),
+        m3: _mk_child(m3, 10, 0.05),
+        m4: _mk_child(m4, 5, -0.40),
     }
+
+    sqrt_n = math.sqrt(70)
+    q_pad_m3 = 0.05 + 1.5 * 0.08 * sqrt_n / 11.0
+    expected_m3 = math.floor(1.5 * 0.08 * sqrt_n / (0.50 - q_pad_m3))
+    assert expected_m3 == 2
 
     pruned = prune_policy_visits(root, c_puct=1.5, gamma=gamma)
     assert pruned[m0] == pytest.approx(40.0)
     assert pruned[m1] == pytest.approx(5.0)
-    assert pruned[m2] == pytest.approx(7.0)
-    assert m3 not in pruned
+    assert pruned[m2] == pytest.approx(10.0)
+    assert pruned[m3] == pytest.approx(float(expected_m3))
+    assert m4 not in pruned
 
-    # select_action(..., prune_target=True) reflects pruned target distribution exactly
+    # select_action(..., prune_target=True) reflects pruned target distribution exactly (total = 57)
     _, pi = select_action(root, temperature=0.0, prune_target=True, c_puct=1.5, gamma=gamma)
-    assert pi[move_to_canonical_action(m0, state.player)] == pytest.approx(40.0 / 52.0)
-    assert pi[move_to_canonical_action(m1, state.player)] == pytest.approx(5.0 / 52.0)
-    assert pi[move_to_canonical_action(m2, state.player)] == pytest.approx(7.0 / 52.0)
-    assert pi[move_to_canonical_action(m3, state.player)] == pytest.approx(0.0)
+    assert pi[move_to_canonical_action(m0, state.player)] == pytest.approx(40.0 / 57.0)
+    assert pi[move_to_canonical_action(m1, state.player)] == pytest.approx(5.0 / 57.0)
+    assert pi[move_to_canonical_action(m2, state.player)] == pytest.approx(10.0 / 57.0)
+    assert pi[move_to_canonical_action(m3, state.player)] == pytest.approx(2.0 / 57.0)
+    assert pi[move_to_canonical_action(m4, state.player)] == pytest.approx(0.0)
 
 
