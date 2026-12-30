@@ -64,6 +64,8 @@ class SelfPlayConfig:
     concurrent_games: int = 32  # total concurrent games split across 2 double-buffered cohorts
     dirichlet_alpha: float = 0.35
     dirichlet_eps: float = 0.25
+    use_entropy_temp: bool = True
+    use_policy_target_pruning: bool = True
     gamma: float = 0.99
     fpu_reduction: float = 0.20
     fpu_reduction_end: float | None = 0.50
@@ -167,6 +169,7 @@ class SelfPlayRunner:
             batch_size=self.config.batch_size,
             dirichlet_alpha=self.config.dirichlet_alpha,
             dirichlet_eps=self.config.dirichlet_eps,
+            use_entropy_temp=self.config.use_entropy_temp,
             gamma=self.config.gamma,
             fpu_reduction=self.config.fpu_reduction,
             fpu_reduction_end=self.config.fpu_reduction_end,
@@ -219,7 +222,14 @@ class SelfPlayRunner:
         assert root is not None
         ply = len(slot.move_history)
         temperature = 1.0 if ply < self.config.temp_drop_ply else 0.0
-        move, pi = select_action(root, temperature=temperature, rng=rng)
+        move, pi = select_action(
+            root,
+            temperature=temperature,
+            rng=rng,
+            prune_target=(slot.is_full and self.config.use_policy_target_pruning),
+            c_puct=self.config.c_puct,
+            gamma=self.config.gamma,
+        )
         mcts_top1 = greedy_mcts_move(root)
         raw_base = root.raw_priors if root.raw_priors else root.priors
         raw_model_top1 = max(raw_base, key=lambda m: raw_base[m])
@@ -399,6 +409,7 @@ class SelfPlayRunner:
                             root,
                             alpha=self.config.dirichlet_alpha,
                             eps=self.config.dirichlet_eps,
+                            use_entropy_temp=self.config.use_entropy_temp,
                             rng=rng,
                         )
                         slot.tel.full_noisy_plies += 1

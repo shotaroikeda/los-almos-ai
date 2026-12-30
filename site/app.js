@@ -88,7 +88,7 @@ let rpcSeq = 0;
 const rpcPending = new Map();
 
 function initWorker() {
-  worker = new Worker("./engine_worker.js?v=5");
+  worker = new Worker("./engine_worker.js?v=6");
   worker.onmessage = (evt) => {
     const { id, ok, result, error } = evt.data || {};
     const entry = rpcPending.get(id);

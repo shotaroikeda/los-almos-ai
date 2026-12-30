@@ -1095,3 +1095,75 @@ def test_policy_surprise_weighted_replay_and_legacy_backfill(tmp_path: Path) -> 
     assert t2.buffer.mean_surprise() >= 0.0
 
 
+def test_entropy_cosine_temp_and_raw_q_policy_pruning() -> None:
+    """Verify tau_cos1 bounds, raw_priors immutability, and exact floor(F) raw-Q pruning."""
+    from los_alamos.alphazero.mcts import (
+        MCTSNode,
+        add_dirichlet_noise,
+        entropy_cosine_temperature,
+        prune_policy_visits,
+    )
+    from los_alamos.engine import Move, all_legal_moves, move_to_canonical_action
+
+    state = BoardState(Board.los_alamos(), Player.WHITE)
+    legal = all_legal_moves(state.board, state.player)
+    assert len(legal) >= 4
+    m0, m1, m2, m3 = legal[:4]
+
+    # 1. tau_cos1 == 1.0 on uniform priors, and in (1.0, 2.0] on peaked priors
+    uniform_p = {m: 1.0 / len(legal) for m in legal}
+    assert entropy_cosine_temperature(uniform_p) == pytest.approx(1.0)
+
+    peaked_p = {m: (0.88 if m == m0 else 0.12 / (len(legal) - 1)) for m in legal}
+    tau = entropy_cosine_temperature(peaked_p)
+    assert 1.5 < tau <= 2.0
+
+    # 2. add_dirichlet_noise with use_entropy_temp=True lifts runners-up while keeping raw_priors untouched
+    node = MCTSNode(state=state, ply=0, is_expanded=True, has_nn_priors=True)
+    node.raw_priors = dict(peaked_p)
+    node.priors = dict(peaked_p)
+    add_dirichlet_noise(node, eps=0.0, use_entropy_temp=True, rng=np.random.default_rng(0))
+    assert node.raw_priors == peaked_p
+    assert node.priors[m0] < peaked_p[m0]
+    assert node.priors[m1] > peaked_p[m1]
+    assert node.is_noisy_root is True
+
+    # 3. prune_policy_visits uses raw Q(a*) and exact floor(F) WITHOUT -1:
+    #    - m0: anchor (N=40, P_raw=0.70, Q=+0.50)
+    #    - m1: higher-Q discovery (N=5, P_raw=0.01, Q=+0.90 >= +0.50) -> keeps ALL 5
+    #    - m2: close runner-up (N=10, P_raw=0.20, Q=+0.20, gap=0.30, sqrt(60)=7.746)
+    #          F = 1.5 * 0.20 * sqrt(60) / 0.30 = 7.746 -> floor(F) = 7 (with -1 it would be 6!)
+    #    - m3: low-Q exploratory probe (N=5, P_raw=0.01, Q=-0.40, gap=0.90)
+    #          F = 1.5 * 0.01 * sqrt(60) / 0.90 = 0.129 -> floor(F) = 0 -> pruned completely
+    gamma = 0.99
+    root = MCTSNode(state=state, ply=0, is_expanded=True, has_nn_priors=True)
+    root.raw_priors = {m0: 0.70, m1: 0.01, m2: 0.20, m3: 0.01}
+    root.priors = dict(root.raw_priors)
+
+    def _mk_child(mv: Move, visits: int, q_from_parent: float) -> MCTSNode:
+        ch = MCTSNode(state=state.make_move(mv), ply=1, is_expanded=True)
+        ch.visit_count = visits
+        ch.value_sum = (-q_from_parent / gamma) * visits
+        return ch
+
+    root.children = {
+        m0: _mk_child(m0, 40, 0.50),
+        m1: _mk_child(m1, 5, 0.90),
+        m2: _mk_child(m2, 10, 0.20),
+        m3: _mk_child(m3, 5, -0.40),
+    }
+
+    pruned = prune_policy_visits(root, c_puct=1.5, gamma=gamma)
+    assert pruned[m0] == pytest.approx(40.0)
+    assert pruned[m1] == pytest.approx(5.0)
+    assert pruned[m2] == pytest.approx(7.0)
+    assert m3 not in pruned
+
+    # select_action(..., prune_target=True) reflects pruned target distribution exactly
+    _, pi = select_action(root, temperature=0.0, prune_target=True, c_puct=1.5, gamma=gamma)
+    assert pi[move_to_canonical_action(m0, state.player)] == pytest.approx(40.0 / 52.0)
+    assert pi[move_to_canonical_action(m1, state.player)] == pytest.approx(5.0 / 52.0)
+    assert pi[move_to_canonical_action(m2, state.player)] == pytest.approx(7.0 / 52.0)
+    assert pi[move_to_canonical_action(m3, state.player)] == pytest.approx(0.0)
+
+

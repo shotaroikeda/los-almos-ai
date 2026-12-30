@@ -46,6 +46,8 @@ class TrainConfig:
     full_search_prob: float = 0.5
     use_playout_cap: bool = True
     c_puct: float = 1.5
+    use_entropy_temp: bool = True
+    use_policy_target_pruning: bool = True
     gamma: float = 0.99
     fpu_reduction: float = 0.20
     fpu_reduction_end: float | None = 0.50
@@ -561,6 +563,8 @@ class AlphaZeroTrainer:
             full_search_prob=self.config.full_search_prob,
             use_playout_cap=self.config.use_playout_cap,
             c_puct=self.config.c_puct,
+            use_entropy_temp=self.config.use_entropy_temp,
+            use_policy_target_pruning=self.config.use_policy_target_pruning,
             gamma=self.config.gamma,
             fpu_reduction=self.config.fpu_reduction,
             fpu_reduction_end=self.config.fpu_reduction_end,

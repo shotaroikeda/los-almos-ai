@@ -112,26 +112,62 @@ def masked_softmax_priors(logits: np.ndarray, legal_moves: Sequence[Move], playe
     return {m: float(probs[i]) for i, m in enumerate(legal_moves)}
 
 
+def entropy_cosine_temperature(priors: dict[Move, float]) -> float:
+    """Return tau = 1 + g(H) in [1.0, 2.0] where g(H) = 0.5 * (1 + cos(pi * H_norm))."""
+    k = len(priors)
+    if k <= 1:
+        return 1.0
+    h = 0.0
+    for p in priors.values():
+        if p > 1e-12:
+            h -= p * math.log(p)
+    h_norm = min(1.0, max(0.0, h / math.log(k)))
+    g_h = 0.5 * (1.0 + math.cos(math.pi * h_norm))
+    return 1.0 + g_h
+
+
 def add_dirichlet_noise(
     node: MCTSNode,
     *,
     alpha: float = 0.35,
     eps: float = 0.25,
+    use_entropy_temp: bool = True,
     rng: np.random.Generator | None = None,
 ) -> bool:
-    """Mix Dirichlet exploration noise against raw model priors.
+    """Apply entropy-cosine prior softening (tau_cos1) and/or Dirichlet noise against raw priors.
 
-    Returns True iff the noise flipped the top-1 prior move.
+    Leaves `node.raw_priors` untouched so clean-prior policy target pruning stays exact.
+    Returns True iff the resulting top-1 prior move changed relative to raw priors.
     """
     base = node.raw_priors if node.raw_priors else node.priors
-    if not base or len(base) <= 1 or eps <= 0.0:
+    if not base or len(base) <= 1:
+        return False
+    if not use_entropy_temp and eps <= 0.0:
         return False
     gen = rng if rng is not None else np.random.default_rng()
     moves = list(base.keys())
     raw_top1 = max(moves, key=lambda m: base[m])
-    noise = gen.dirichlet([alpha] * len(moves))
-    prior_w = 1.0 - eps
-    node.priors = {m: prior_w * base[m] + eps * float(noise[i]) for i, m in enumerate(moves)}
+    if use_entropy_temp:
+        tau = entropy_cosine_temperature(base)
+        if tau > 1.0001:
+            inv_tau = 1.0 / tau
+            soft_vals = [max(base[m], 1e-12) ** inv_tau for m in moves]
+            soft_sum = sum(soft_vals)
+            if soft_sum > 0.0 and math.isfinite(soft_sum):
+                effective_base = {m: soft_vals[i] / soft_sum for i, m in enumerate(moves)}
+            else:
+                effective_base = base
+        else:
+            effective_base = base
+    else:
+        effective_base = base
+
+    if eps > 0.0:
+        noise = gen.dirichlet([alpha] * len(moves))
+        prior_w = 1.0 - eps
+        node.priors = {m: prior_w * effective_base[m] + eps * float(noise[i]) for i, m in enumerate(moves)}
+    else:
+        node.priors = dict(effective_base)
     node.is_noisy_root = True
     noisy_top1 = max(moves, key=lambda m: node.priors[m])
     return noisy_top1 != raw_top1
@@ -286,6 +322,7 @@ class BranchingMCTS:
         batch_size: int = 8,
         dirichlet_alpha: float = 0.35,
         dirichlet_eps: float = 0.25,
+        use_entropy_temp: bool = True,
         gamma: float = 0.99,
         fpu_reduction: float = 0.20,
         fpu_reduction_end: float | None = 0.50,
@@ -298,6 +335,7 @@ class BranchingMCTS:
         self.batch_size = max(1, batch_size)
         self.dirichlet_alpha = dirichlet_alpha
         self.dirichlet_eps = dirichlet_eps
+        self.use_entropy_temp = use_entropy_temp
         self.gamma = gamma
         self.fpu_reduction = fpu_reduction
         self.fpu_reduction_end = fpu_reduction_end
@@ -366,7 +404,7 @@ class BranchingMCTS:
                 eff_n = 0
                 q_from_parent = q_fpu
 
-            score = q_from_parent + c_puct * prior * sqrt_parent / (1.0 + eff_n * eff_n)
+            score = q_from_parent + c_puct * prior * sqrt_parent / (1.0 + eff_n)
             if score > best_score:
                 best_score = score
                 best_move = move
@@ -385,7 +423,13 @@ class BranchingMCTS:
     ) -> tuple[int, bool, bool]:
         if root.is_terminal or (root.is_expanded and root.has_nn_priors):
             if root_noise and root.is_expanded and not root.is_terminal:
-                flipped = add_dirichlet_noise(root, alpha=self.dirichlet_alpha, eps=self.dirichlet_eps, rng=rng)
+                flipped = add_dirichlet_noise(
+                    root,
+                    alpha=self.dirichlet_alpha,
+                    eps=self.dirichlet_eps,
+                    use_entropy_temp=self.use_entropy_temp,
+                    rng=rng,
+                )
                 return 0, True, flipped
             return 0, False, False
 
@@ -400,7 +444,13 @@ class BranchingMCTS:
             root.has_nn_priors = True
             attach_immediate_terminals(root, imm_terms)
             if root_noise:
-                flipped = add_dirichlet_noise(root, alpha=self.dirichlet_alpha, eps=self.dirichlet_eps, rng=rng)
+                flipped = add_dirichlet_noise(
+                    root,
+                    alpha=self.dirichlet_alpha,
+                    eps=self.dirichlet_eps,
+                    use_entropy_temp=self.use_entropy_temp,
+                    rng=rng,
+                )
                 return 1, True, flipped
             return 1, False, False
 
@@ -433,7 +483,13 @@ class BranchingMCTS:
         root.value_sum += init_val
         attach_immediate_terminals(root, imm_terms)
         if root_noise:
-            flipped = add_dirichlet_noise(root, alpha=self.dirichlet_alpha, eps=self.dirichlet_eps, rng=rng)
+            flipped = add_dirichlet_noise(
+                root,
+                alpha=self.dirichlet_alpha,
+                eps=self.dirichlet_eps,
+                use_entropy_temp=self.use_entropy_temp,
+                rng=rng,
+            )
             return 1, True, flipped
         return 1, False, False
 
@@ -672,27 +728,85 @@ def greedy_mcts_move(root: MCTSNode) -> Move:
     )
 
 
+def prune_policy_visits(
+    root: MCTSNode,
+    *,
+    c_puct: float = 1.5,
+    gamma: float = 0.99,
+) -> dict[Move, float]:
+    """Prune exploratory visits against the anchor move's raw Q(a*) using clean raw priors.
+
+    - Moves with Q(a) >= Q(a*) keep 100% of their visits.
+    - Moves with Q(a) < Q(a*) are capped at floor(c_puct * P_raw(a) * sqrt(N) / (Q(a*) - Q(a)))
+      (exact k-th visit condition without -1).
+    """
+    raw_base = root.raw_priors if root.raw_priors else root.priors
+    visited = {m: ch for m, ch in root.children.items() if ch.visit_count > 0}
+    if not visited:
+        return {}
+    total_n = sum(ch.visit_count for ch in visited.values())
+    sqrt_n = math.sqrt(max(1, total_n))
+    a_star = max(
+        visited.keys(),
+        key=lambda m: (
+            visited[m].visit_count,
+            visited[m].child_mean_value_from_parent(gamma=gamma),
+            raw_base.get(m, 0.0),
+        ),
+    )
+    q_star = visited[a_star].child_mean_value_from_parent(gamma=gamma)
+    pruned: dict[Move, float] = {}
+    for m, ch in visited.items():
+        if m == a_star:
+            pruned[m] = float(ch.visit_count)
+            continue
+        q_m = ch.child_mean_value_from_parent(gamma=gamma)
+        if q_m >= q_star:
+            pruned[m] = float(ch.visit_count)
+            continue
+        gap = q_star - q_m
+        n_max = math.floor(c_puct * raw_base.get(m, 0.0) * sqrt_n / max(gap, 1e-9))
+        kept = min(float(ch.visit_count), float(max(0, n_max)))
+        if kept > 0.0:
+            pruned[m] = kept
+    return pruned
+
+
 def select_action(
     root: MCTSNode,
     temperature: float = 0.0,
     rng: np.random.Generator | None = None,
+    *,
+    prune_target: bool = False,
+    c_puct: float = 1.5,
+    gamma: float = 0.99,
 ) -> tuple[Move, np.ndarray]:
     """Select a move from root's visited branches and return (move, pi_740_target)."""
     if not root.priors:
         raise ValueError("Cannot select action from an unexpanded or terminal root node")
 
     moves = list(root.priors.keys())
-    visits = np.array(
+    raw_base = root.raw_priors if root.raw_priors else root.priors
+    raw_visits = np.array(
         [root.children[m].visit_count if m in root.children else 0 for m in moves],
         dtype=np.float64,
     )
+    visits = raw_visits
+    total_visits = float(visits.sum())
+
+    if prune_target and total_visits > 0.0:
+        pruned = prune_policy_visits(root, c_puct=c_puct, gamma=gamma)
+        p_visits = np.array([pruned.get(m, 0.0) for m in moves], dtype=np.float64)
+        p_total = float(p_visits.sum())
+        if p_total > 0.0:
+            visits = p_visits
+            total_visits = p_total
 
     pi = np.zeros(NUM_ACTIONS, dtype=np.float32)
-    total_visits = float(visits.sum())
 
     if total_visits <= 0.0:
         # Fallback to prior distribution
-        probs = np.array([root.priors[m] for m in moves], dtype=np.float64)
+        probs = np.array([raw_base[m] for m in moves], dtype=np.float64)
         probs /= probs.sum()
     else:
         probs = visits / total_visits
@@ -702,13 +816,14 @@ def select_action(
         pi[idx] = float(probs[i])
 
     if temperature <= 1e-3:
-        # Greedy tie-break: (visits, child mean value from root's perspective)
+        # Greedy tie-break: (effective visits, child mean value from root's perspective, prior)
+        visit_map = {m: float(visits[i]) for i, m in enumerate(moves)}
         best_move = max(
             moves,
             key=lambda m: (
-                root.children[m].visit_count if m in root.children else 0,
-                root.children[m].child_mean_value_from_parent() if m in root.children else -math.inf,
-                root.priors[m],
+                visit_map[m],
+                root.children[m].child_mean_value_from_parent(gamma=gamma) if m in root.children else -math.inf,
+                raw_base[m],
             ),
         )
         return best_move, pi
