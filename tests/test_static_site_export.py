@@ -62,8 +62,10 @@ def test_static_site_manifest_and_exports_exist() -> None:
     assert header["dtype"] == "float16"
     assert len(header["tensors"]) == 120
 
-    # Verify exported weights-only .pt produces identical predictions to checkpoints_v4/best.pt
-    src_ckpt = REPO_ROOT / "checkpoints_v4" / "best.pt"
+    # Verify exported weights-only .pt produces identical predictions to the source checkpoint
+    src_ckpt = REPO_ROOT / "checkpoints_v5_tau_pad" / "iter_1133_26h.pt"
+    if not src_ckpt.exists():
+        src_ckpt = REPO_ROOT / "checkpoints_v5_tau_pad" / "best.pt"
     if src_ckpt.exists():
         m_src, info_src = load_checkpoint(src_ckpt, device=torch.device("cpu"))
         m_exp, info_exp = load_checkpoint(pt_path, device=torch.device("cpu"))
@@ -176,6 +178,7 @@ def test_node_engine_and_wasm_transformer_parity_with_pytorch() -> None:
         "best_q": float(kr_best_child.child_mean_value_from_parent(0.99)),
     }
 
+    model_tag = manifest.get("model_tag", "v5")
     node_script = f"""
 const fs = require('fs');
 require({json.dumps(str(SITE_DIR / "engine_tables.js"))});
@@ -187,7 +190,7 @@ const binBuf = fs.readFileSync({json.dumps(str(bin_path))});
 const ab = binBuf.buffer.slice(binBuf.byteOffset, binBuf.byteOffset + binBuf.byteLength);
 
 const runtime = new eng.TransformerRuntime(ab);
-const ev = new eng.NeuralEvaluator(runtime, 'v4', 25000);
+const ev = new eng.NeuralEvaluator(runtime, {json.dumps(model_tag)}, 25000);
 
 let maxProbDiff = 0;
 let maxValDiff = 0;
@@ -253,7 +256,7 @@ const opStats = opMcts.search(opRoot, new Set(), 100);
 
 // Win-in-1 leaf backup check: White Queen on d5 attacking Black King? No, use 12. Qxd5# parent/leaf check
 const mgr = new eng.StaticGameSessionManager();
-mgr.loadModelBuffer('v4', ab);
+mgr.loadModelBuffer({json.dumps(model_tag)}, ab);
 const st = mgr.analyze({{ simulations: 25, c_puct: 1.5 }});
 console.log(JSON.stringify({{
   simdEnabled: runtime.simdEnabled,
@@ -281,5 +284,5 @@ console.log(JSON.stringify({{
     assert res["krBestVisits"] == kr_ref["best_visits"]
     assert abs(res["krBestQ"] - kr_ref["best_q"]) < 0.01
     assert res["op100ElapsedMs"] < 2500, f"100 sims took {res['op100ElapsedMs']} ms"
-    assert res["mgrActive"] == "v4"
+    assert res["mgrActive"] == model_tag
     assert res["mgrHasMcts"] is True

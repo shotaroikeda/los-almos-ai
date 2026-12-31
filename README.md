@@ -38,14 +38,14 @@ uv run los-alamos serve --port 8000
 
 ## Static GitHub Pages Site (`site/`)
 
-A zero-backend static web build lives in `site/` so anyone can play against the best `v4` checkpoint directly in the browser (Web Worker + inline WebAssembly `f32x4` SIMD `sgemm` kernel, no CDN or `COOP`/`COEP` headers required) and download the model weights with exact sizes shown:
+A zero-backend static web build lives in `site/` so anyone can play against the best `v5` checkpoint directly in the browser (Web Worker + inline WebAssembly `f32x4` SIMD `sgemm` kernel, no CDN or `COOP`/`COEP` headers required) and download the model weights with exact sizes shown:
 
-- **Browser weights (`LAZ1` fp16):** `site/models/los_alamos_v4_ep1143_fp16.bin` (`10.6 MB`, cached in the browser after first load)
-- **PyTorch checkpoint (weights-only):** `site/models/los_alamos_v4_ep1143.pt` (`21.2 MB`, strips `AdamW` optimizer state)
+- **Browser weights (`LAZ1` fp16):** `site/models/los_alamos_v5_ep1133_fp16.bin` (`10.6 MB`, cached in the browser after first load)
+- **PyTorch checkpoint (weights-only):** `site/models/los_alamos_v5_ep1133.pt` (`21.2 MB`, strips `AdamW` optimizer state)
 
 ```bash
 # Re-export site/ from a checkpoint directory
-uv run python scripts/export_static_site.py --checkpoint-dir checkpoints_v4 --out-dir site
+uv run python scripts/export_static_site.py --checkpoint-dir checkpoints_v5_tau_pad --checkpoint-name iter_1133_26h.pt --model-tag v5 --out-dir site
 
 # Preview locally (Web Workers require http:// rather than file://)
 python3 -m http.server 8090 --directory site

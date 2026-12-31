@@ -16,7 +16,7 @@
       </div>
     </div>
     <div class="topbar-right">
-      <button id="topbar-model-pill" class="pill pill-btn" type="button">v4 Not Loaded · 0 MB</button>
+      <button id="topbar-model-pill" class="pill pill-btn" type="button">v5 Not Loaded · 0 MB</button>
       <nav class="tabs">
         <button class="tab-btn active" data-tab="play">Play &amp; MCTS Explorer</button>
         <button class="tab-btn" data-tab="train">Training Studio</button>
@@ -71,7 +71,7 @@
           <div class="card match-bar-card">
             <button id="match-summary-btn" class="match-summary-btn" type="button" title="Open Match &amp; AI Settings">
               <span class="match-summary-label">Match:</span>
-              <span id="match-summary-text" class="match-summary-text">White · v4 · 100 sims</span>
+              <span id="match-summary-text" class="match-summary-text">White · v5 · 100 sims</span>
             </button>
             <div class="match-bar-actions">
               <button id="btn-open-settings" class="btn secondary small" type="button">Settings</button>
@@ -128,23 +128,23 @@
       </div>
     </section>
 
-    <!-- TRAIN TAB (Read-Only Telemetry from v4 Overnight Run) -->
+    <!-- TRAIN TAB (Read-Only Telemetry from v5 Run) -->
     <section id="tab-train" class="tab-panel">
       <div class="train-grid">
         <div class="card static-summary-card">
           <div class="card-header">
-            <h2>v4 Overnight Training Run Summary (Static Archive)</h2>
-            <span class="pill running">Completed · Ep 1,143</span>
+            <h2>v5 Training Run Summary (Static Archive)</h2>
+            <span class="pill running">Completed · Ep 1,133</span>
           </div>
           <p class="empty-hint" style="margin-bottom: 12px;">
-            This GitHub Pages edition is 100% static (no live GPU trainer attached). Below are the recorded telemetry curves from the <strong>24.33-hour, 73,152-game</strong> Apple Silicon MPS <code>bf16</code> training run of <strong>v4 Best</strong> (8-layer, d=256, Sandwich-Norm + QK-Norm + <code>coord_mlp</code> + <code>draw2</code> + <code>spatial_tanh</code> + policy-surprise weighted replay).
+            This GitHub Pages edition is 100% static (no live GPU trainer attached). Below are the recorded telemetry curves from the <strong>26.20-hour, 72,512-game</strong> Apple Silicon MPS <code>bf16</code> training run of <strong>v5 Best</strong> (8-layer, d=256, Sandwich-Norm + QK-Norm + <code>coord_mlp</code> + <code>draw2</code> + <code>spatial_tanh</code> + <code>1 + N_a</code> PUCT + entropy-cosine <code>tau_cos1</code> + <code>Q_pad</code> pruning + policy-surprise weighted replay).
           </p>
           <div id="arena-summary-grid" class="telemetry-grid"></div>
           <div class="download-row" style="margin-top: 10px;">
-            <a id="btn-dl-pt-train" class="btn primary small dl-btn" href="./models/los_alamos_v4_ep1143.pt" download="los_alamos_v4_ep1143.pt">
-              Download v4 Checkpoint (.pt · 21.2 MB)
+            <a id="btn-dl-pt-train" class="btn primary small dl-btn" href="./models/los_alamos_v5_ep1133.pt" download="los_alamos_v5_ep1133.pt">
+              Download v5 Checkpoint (.pt · 21.2 MB)
             </a>
-            <a id="btn-dl-bin-train" class="btn secondary small dl-btn" href="./models/los_alamos_v4_ep1143_fp16.bin" download="los_alamos_v4_ep1143_fp16.bin">
+            <a id="btn-dl-bin-train" class="btn secondary small dl-btn" href="./models/los_alamos_v5_ep1133_fp16.bin" download="los_alamos_v5_ep1133_fp16.bin">
               Download Browser Weights (.bin fp16 · 10.6 MB)
             </a>
           </div>
@@ -255,14 +255,14 @@
         <div class="model-panel">
           <div class="model-panel-head">
             <div>
-              <strong id="model-title">v4 Best · Epoch 1143</strong>
-              <div id="model-subtitle" class="meta-text">24.33h · 73,152 games · 5.54M params · 392.8 MFLOPs/pos</div>
+              <strong id="model-title">v5 Best · Epoch 1133</strong>
+              <div id="model-subtitle" class="meta-text">26.20h · 72,512 games · 5.54M params · 392.8 MFLOPs/pos</div>
             </div>
             <span id="model-status-badge" class="pill">Not Loaded · 0 MB</span>
           </div>
 
           <div class="model-load-row">
-            <button id="btn-load-model" class="btn primary small" type="button">Load v4 AI in Browser (10.6 MB)</button>
+            <button id="btn-load-model" class="btn primary small" type="button">Load v5 AI in Browser (10.6 MB)</button>
             <span id="model-cache-hint" class="meta-text">Runs locally via WASM SIMD — cached after first load</span>
           </div>
 
@@ -274,10 +274,10 @@
           </div>
 
           <div class="download-row">
-            <a id="btn-dl-pt" class="btn secondary small dl-btn" href="./models/los_alamos_v4_ep1143.pt" download="los_alamos_v4_ep1143.pt">
-              Download v4 Checkpoint (.pt · 21.2 MB)
+            <a id="btn-dl-pt" class="btn secondary small dl-btn" href="./models/los_alamos_v5_ep1133.pt" download="los_alamos_v5_ep1133.pt">
+              Download v5 Checkpoint (.pt · 21.2 MB)
             </a>
-            <a id="btn-dl-bin" class="btn secondary small dl-btn" href="./models/los_alamos_v4_ep1143_fp16.bin" download="los_alamos_v4_ep1143_fp16.bin">
+            <a id="btn-dl-bin" class="btn secondary small dl-btn" href="./models/los_alamos_v5_ep1133_fp16.bin" download="los_alamos_v5_ep1133_fp16.bin">
               Download Browser Weights (.bin fp16 · 10.6 MB)
             </a>
           </div>
@@ -308,7 +308,7 @@
         </div>
       </div>
       <div class="modal-actions modal-actions-stack">
-        <button id="btn-dl-modal-confirm" class="btn primary" type="button">Download &amp; Load v4 AI (10.6 MB)</button>
+        <button id="btn-dl-modal-confirm" class="btn primary" type="button">Download &amp; Load v5 AI (10.6 MB)</button>
         <div class="modal-actions-row">
           <button id="btn-dl-modal-uniform" class="btn secondary small" type="button">Use Uniform MCTS (No Download)</button>
           <button id="btn-dl-modal-cancel" class="btn secondary small" type="button">Cancel</button>
@@ -317,6 +317,6 @@
     </div>
   </div>
 
-  <script src="./app.js?v=7"></script>
+  <script src="./app.js?v=8"></script>
 </body>
 </html>

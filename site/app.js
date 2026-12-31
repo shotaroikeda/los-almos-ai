@@ -196,7 +196,8 @@ function openDownloadModal(reasonText, onReady = null) {
   if (!modal) return;
   closeSettingsModal();
   const entry = getNeuralCheckpointEntry(el("sel-checkpoint")?.value);
-  const name = entry ? entry.short_label : "v4 AI";
+  const tag = manifest?.model_tag || "v5";
+  const name = entry ? entry.short_label : `${tag} AI`;
   const sizeLabel = entry ? entry.fp16_size_label : "10.6 MB";
   const reason = reasonText || "start playing";
   el("dl-modal-msg").textContent = `A neural-network checkpoint (${name}, ${sizeLabel}) needs to be downloaded before you can ${reason}. It runs locally in your browser via WASM SIMD and is cached for future visits.`;
@@ -382,7 +383,8 @@ function renderModelPanel() {
   el("model-title").textContent = `${entry.short_label} · 8L d=256 Transformer`;
   el("model-subtitle").textContent = `${entry.elapsed_hours}h · ${Number(entry.total_games || 0).toLocaleString()} games · ${(entry.num_parameters / 1e6).toFixed(2)}M params · ${(entry.flops_per_pos / 1e6).toFixed(1)} MFLOPs/pos`;
 
-  const ptText = `Download v4 Checkpoint (.pt · ${entry.pt_size_label})`;
+  const tag = manifest?.model_tag || "v5";
+  const ptText = `Download ${tag} Checkpoint (.pt · ${entry.pt_size_label})`;
   const binText = `Download Browser Weights (.bin fp16 · ${entry.fp16_size_label})`;
   ["btn-dl-pt", "btn-dl-pt-train"].forEach((id) => {
     const a = el(id);
@@ -411,18 +413,18 @@ function renderModelPanel() {
 
   if (loaded) {
     loadBtn.disabled = true;
-    loadBtn.textContent = `v4 Loaded in Browser (${entry.fp16_size_label})`;
+    loadBtn.textContent = `${tag} Loaded in Browser (${entry.fp16_size_label})`;
     badge.textContent = `Active · ${simdLabel}`;
     badge.className = "pill running";
-    topPill.textContent = `v4 Ready · ${simdLabel}`;
+    topPill.textContent = `${tag} Ready · ${simdLabel}`;
     topPill.className = "pill pill-btn running";
     progWrap.classList.add("hidden");
   } else {
     loadBtn.disabled = false;
-    loadBtn.textContent = `Load v4 AI in Browser (${entry.fp16_size_label})`;
+    loadBtn.textContent = `Load ${tag} AI in Browser (${entry.fp16_size_label})`;
     badge.textContent = "Not Loaded · 0 MB";
     badge.className = "pill";
-    topPill.textContent = `v4 Not Loaded · ${entry.fp16_size_label}`;
+    topPill.textContent = `${tag} Not Loaded · ${entry.fp16_size_label}`;
     topPill.className = "pill pill-btn";
   }
 }
@@ -1035,7 +1037,8 @@ function renderPolicyQDebugger() {
   const sideLabel = dbg.player_to_move === "white" ? "White" : "Black";
   const topP = [...moves].sort((a, b) => b.policy_prob - a.policy_prob)[0];
   const topQ = [...moves].sort((a, b) => b.effective_q - a.effective_q)[0];
-  const fallbackNote = dbg.checkpoint === "uniform-mcts" && appState?.settings?.checkpoint !== "uniform-mcts" ? " (load v4 for neural priors)" : "";
+  const tag = manifest?.model_tag || "v5";
+  const fallbackNote = dbg.checkpoint === "uniform-mcts" && appState?.settings?.checkpoint !== "uniform-mcts" ? ` (load ${tag} for neural priors)` : "";
   const onePlyStr = typeof dbg.one_ply_value === "number" ? ` · 1-Turn: ${fmtSigned(dbg.one_ply_value)}` : "";
   let pickHint = "";
   if (hasVisitedMcts && temp > 0.001) {
@@ -1286,15 +1289,18 @@ function renderArenaSummary() {
   const box = el("arena-summary-grid");
   if (!box) return;
   box.innerHTML = "";
+  const tag = manifest?.model_tag || "v5";
   const matches = manifest?.arena_summary?.matches || [];
   matches.forEach((m) => {
     const card = document.createElement("div");
     card.className = "telemetry-card";
+    const gLabel = m.games ? `${m.games}-game Score` : "Score";
+    const eloTxt = m.elo_diff >= 0 ? `+${m.elo_diff.toFixed(1)}` : m.elo_diff.toFixed(1);
     card.innerHTML = `
-      <h3>v4 8AM vs ${m.opponent}</h3>
-      <div class="t-row"><span>40-game Score</span><strong>${m.score}</strong></div>
+      <h3>${tag} Best vs ${m.opponent}</h3>
+      <div class="t-row"><span>${gLabel}</span><strong>${m.score}</strong></div>
       <div class="t-row"><span>Score %</span><strong>${m.score_pct}%</strong></div>
-      <div class="t-row"><span>Elo Gain</span><strong>+${m.elo_diff.toFixed(1)}</strong></div>
+      <div class="t-row"><span>Elo Diff</span><strong>${eloTxt}</strong></div>
     `;
     box.appendChild(card);
   });

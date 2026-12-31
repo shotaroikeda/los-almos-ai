@@ -123,6 +123,7 @@ def export_static_site(
     checkpoint_dir: Path,
     checkpoint_name: str,
     out_dir: Path,
+    model_tag: str = "v5",
 ) -> dict[str, object]:
     ckpt_path = checkpoint_dir / checkpoint_name
     if not ckpt_path.exists():
@@ -141,7 +142,7 @@ def export_static_site(
     (out_dir / ".nojekyll").write_text("", encoding="utf-8")
 
     # 1. Clean weights-only PyTorch checkpoint (.pt)
-    pt_filename = f"los_alamos_v4_ep{iteration}.pt"
+    pt_filename = f"los_alamos_{model_tag}_ep{iteration}.pt"
     pt_path = models_dir / pt_filename
     save_checkpoint(
         pt_path,
@@ -153,7 +154,7 @@ def export_static_site(
     pt_bytes = pt_path.stat().st_size
 
     # 2. Compact IEEE-754 float16 LAZ1 weights for in-browser WASM SIMD inference (.bin)
-    bin_filename = f"los_alamos_v4_ep{iteration}_fp16.bin"
+    bin_filename = f"los_alamos_{model_tag}_ep{iteration}_fp16.bin"
     bin_path = models_dir / bin_filename
     bin_bytes = export_laz1_fp16(model, info, bin_path)
 
@@ -172,8 +173,9 @@ def export_static_site(
     # 5. Write manifest.json with exact byte counts and formatted MB labels
     manifest = {
         "schema_version": 1,
-        "default_checkpoint": f"v4-ep{iteration}",
-        "model_title": f"v4 Best · Epoch {iteration}",
+        "model_tag": model_tag,
+        "default_checkpoint": f"{model_tag}-ep{iteration}",
+        "model_title": f"{model_tag} Best · Epoch {iteration}",
         "iteration": iteration,
         "modified_ts": modified_ts,
         "num_parameters": int(model.num_parameters()),
@@ -186,10 +188,10 @@ def export_static_site(
         "training_metrics_label": _fmt_mib(metrics_bytes),
         "checkpoints": [
             {
-                "id": f"v4-ep{iteration}",
-                "name": f"v4-ep{iteration}",
-                "label": f"v4 Best (Epoch {iteration} · {_fmt_mib(bin_bytes)} fp16)",
-                "short_label": f"v4 Best · Ep {iteration}",
+                "id": f"{model_tag}-ep{iteration}",
+                "name": f"{model_tag}-ep{iteration}",
+                "label": f"{model_tag} Best (Epoch {iteration} · {_fmt_mib(bin_bytes)} fp16)",
+                "short_label": f"{model_tag} Best · Ep {iteration}",
                 "iteration": iteration,
                 "modified_ts": modified_ts,
                 "kind": "neural_laz1_fp16",
@@ -227,11 +229,12 @@ def export_static_site(
             },
         ],
         "arena_summary": {
-            "source_json": "checkpoints_v4/v4_surprise_8am_showdown.json",
+            "source_json": "checkpoints_v5_tau_pad/v5_tau_pad_ep1133_26h_showdown.json",
             "matches": [
-                {"opponent": "v4 Ep 657 (pre-surprise)", "score": "13 – 21 – 6", "score_pct": 58.8, "elo_diff": 61.4},
-                {"opponent": "v4 2h (Ep 118)", "score": "35 – 5 – 0", "score_pct": 93.8, "elo_diff": 470.4},
-                {"opponent": "v3 2h (Ep 125)", "score": "35 – 4 – 1", "score_pct": 92.5, "elo_diff": 436.4},
+                {"opponent": "v4 Best (Ep 1,143 · 24.3h)", "games": 60, "score": "15 – 32 – 13", "score_pct": 51.7, "elo_diff": 11.6},
+                {"opponent": "v5 Ep 797 (18.2h)", "games": 40, "score": "14 – 19 – 7", "score_pct": 58.8, "elo_diff": 61.4},
+                {"opponent": "v4 Ep 657 (13.8h)", "games": 40, "score": "16 – 17 – 7", "score_pct": 61.2, "elo_diff": 79.5},
+                {"opponent": "v4_n2 Ep 638 (12.8h)", "games": 40, "score": "22 – 15 – 3", "score_pct": 73.8, "elo_diff": 179.5},
             ],
         },
     }
@@ -242,7 +245,9 @@ def export_static_site(
     for old in models_dir.iterdir():
         if old.name in (pt_filename, bin_filename, "manifest.json"):
             continue
-        if old.name.startswith("los_alamos_v4_ep") and (old.name.endswith(".pt") or old.name.endswith("_fp16.bin")):
+        if (old.name.startswith("los_alamos_v4_ep") or old.name.startswith("los_alamos_v5_ep")) and (
+            old.name.endswith(".pt") or old.name.endswith("_fp16.bin")
+        ):
             old.unlink()
 
     print(f"Exported static site assets to {out_dir}")
@@ -255,11 +260,12 @@ def export_static_site(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--checkpoint-dir", type=Path, default=REPO_ROOT / "checkpoints_v4")
+    parser.add_argument("--checkpoint-dir", type=Path, default=REPO_ROOT / "checkpoints_v5_tau_pad")
     parser.add_argument("--checkpoint-name", type=str, default="best.pt")
+    parser.add_argument("--model-tag", type=str, default="v5")
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "site")
     args = parser.parse_args()
-    export_static_site(args.checkpoint_dir, args.checkpoint_name, args.out_dir)
+    export_static_site(args.checkpoint_dir, args.checkpoint_name, args.out_dir, model_tag=args.model_tag)
 
 
 if __name__ == "__main__":

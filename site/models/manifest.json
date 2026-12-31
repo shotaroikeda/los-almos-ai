@@ -1,9 +1,10 @@
 {
   "schema_version": 1,
-  "default_checkpoint": "v4-ep1143",
-  "model_title": "v4 Best \u00b7 Epoch 1143",
-  "iteration": 1143,
-  "modified_ts": 1798498959.8574696,
+  "model_tag": "v5",
+  "default_checkpoint": "v5-ep1133",
+  "model_title": "v5 Best \u00b7 Epoch 1133",
+  "iteration": 1133,
+  "modified_ts": 1798706963.5262592,
   "num_parameters": 5542021,
   "flops_per_pos": 392763136,
   "model_config": {
@@ -27,35 +28,35 @@
     "value_channels": 32,
     "value_hidden": 128
   },
-  "total_games": 73152,
-  "elapsed_hours": 24.33,
+  "total_games": 72512,
+  "elapsed_hours": 26.2,
   "training_metrics_url": "./data/training_metrics.json",
-  "training_metrics_bytes": 3180341,
-  "training_metrics_label": "3.0 MB",
+  "training_metrics_bytes": 3275079,
+  "training_metrics_label": "3.1 MB",
   "checkpoints": [
     {
-      "id": "v4-ep1143",
-      "name": "v4-ep1143",
-      "label": "v4 Best (Epoch 1143 \u00b7 10.6 MB fp16)",
-      "short_label": "v4 Best \u00b7 Ep 1143",
-      "iteration": 1143,
-      "modified_ts": 1798498959.8574696,
+      "id": "v5-ep1133",
+      "name": "v5-ep1133",
+      "label": "v5 Best (Epoch 1133 \u00b7 10.6 MB fp16)",
+      "short_label": "v5 Best \u00b7 Ep 1133",
+      "iteration": 1133,
+      "modified_ts": 1798706963.5262592,
       "kind": "neural_laz1_fp16",
       "size_kb": 10835.0,
-      "fp16_url": "./models/los_alamos_v4_ep1143_fp16.bin",
-      "fp16_filename": "los_alamos_v4_ep1143_fp16.bin",
+      "fp16_url": "./models/los_alamos_v5_ep1133_fp16.bin",
+      "fp16_filename": "los_alamos_v5_ep1133_fp16.bin",
       "fp16_size_bytes": 11095050,
       "fp16_size_kb": 10835.0,
       "fp16_size_label": "10.6 MB",
-      "pt_url": "./models/los_alamos_v4_ep1143.pt",
-      "pt_filename": "los_alamos_v4_ep1143.pt",
+      "pt_url": "./models/los_alamos_v5_ep1133.pt",
+      "pt_filename": "los_alamos_v5_ep1133.pt",
       "pt_size_bytes": 22208239,
       "pt_size_kb": 21687.7,
       "pt_size_label": "21.2 MB",
       "num_parameters": 5542021,
       "flops_per_pos": 392763136,
-      "total_games": 73152,
-      "elapsed_hours": 24.33
+      "total_games": 72512,
+      "elapsed_hours": 26.2
     },
     {
       "id": "uniform-mcts",
@@ -75,25 +76,35 @@
     }
   ],
   "arena_summary": {
-    "source_json": "checkpoints_v4/v4_surprise_8am_showdown.json",
+    "source_json": "checkpoints_v5_tau_pad/v5_tau_pad_ep1133_26h_showdown.json",
     "matches": [
       {
-        "opponent": "v4 Ep 657 (pre-surprise)",
-        "score": "13 \u2013 21 \u2013 6",
+        "opponent": "v4 Best (Ep 1,143 \u00b7 24.3h)",
+        "games": 60,
+        "score": "15 \u2013 32 \u2013 13",
+        "score_pct": 51.7,
+        "elo_diff": 11.6
+      },
+      {
+        "opponent": "v5 Ep 797 (18.2h)",
+        "games": 40,
+        "score": "14 \u2013 19 \u2013 7",
         "score_pct": 58.8,
         "elo_diff": 61.4
       },
       {
-        "opponent": "v4 2h (Ep 118)",
-        "score": "35 \u2013 5 \u2013 0",
-        "score_pct": 93.8,
-        "elo_diff": 470.4
+        "opponent": "v4 Ep 657 (13.8h)",
+        "games": 40,
+        "score": "16 \u2013 17 \u2013 7",
+        "score_pct": 61.2,
+        "elo_diff": 79.5
       },
       {
-        "opponent": "v3 2h (Ep 125)",
-        "score": "35 \u2013 4 \u2013 1",
-        "score_pct": 92.5,
-        "elo_diff": 436.4
+        "opponent": "v4_n2 Ep 638 (12.8h)",
+        "games": 40,
+        "score": "22 \u2013 15 \u2013 3",
+        "score_pct": 73.8,
+        "elo_diff": 179.5
       }
     ]
   }
